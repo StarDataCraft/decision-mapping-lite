@@ -247,3 +247,108 @@ def test_a_suggested_path_can_join_the_comparison(groq):
     click(at, "read_result")
     click(at, "path_result_0")
     assert doc(at)["options"][-1]["name"] == "先回去住一个月" and at.session_state["step"] == 2
+
+
+# ---------- sorting out ----------
+
+
+def sorted_reply(**over):
+    return json.dumps(
+        {
+            "care": False, "heard": "在一起四年，最近在家都不说话。", "kind": "talk", "stay": "继续在一起", "paths": ["分手", "先分开住一阵"],
+            "matters": ["晚上有人说话", "在家自在"], "who": "男朋友", "ask": "你们上一次好好说话是什么时候？", "first": "今晚记下你想跟他说又没说的一句。", **over,
+        },
+        ensure_ascii=False,
+    )
+
+
+def written_home(text="要不要和他分手，在一起四年了，最近在家都不说话"):
+    at = start()
+    at.text_area[0].set_value(text).run()
+    return at
+
+
+def test_one_sentence_becomes_paths_and_matters(groq):
+    calls, answers = groq
+    answers.append(Fake(200, sorted_reply()))
+    at = written_home()
+    assert calls == []
+    click(at, "sort")
+    assert doc(at)["kind"] == "talk" and len(calls) == 1
+    click(at, "keep_first")
+    click(at, "sort_take")
+    d = doc(at)
+    assert [o["name"] for o in d["options"]] == ["继续在一起", "分手", "先分开住一阵"] and d["options"][0]["status_quo"]
+    assert [c["name"] for c in d["criteria"]] == ["晚上有人说话", "在家自在"]
+    assert d["people"] == "男朋友" and d["added"] and at.session_state["step"] == 2
+
+
+def test_answering_sorts_again_with_the_answer(groq):
+    calls, answers = groq
+    answers += [Fake(200, sorted_reply()), Fake(200, sorted_reply(heard="谈过两次。", kind="once"))]
+    at = written_home()
+    click(at, "sort")
+    click(at, "sort_again")
+    assert len(calls) == 1  # nothing written yet
+    at.text_area(key=f"sort_answer{at.session_state['gen']}").set_value("谈过两次，他说我想多了").run()
+    click(at, "sort_again")
+    assert "他说我想多了" in calls[1]["json"]["messages"][1]["content"]
+    assert doc(at)["kind"] == "once" and doc(at)["asked"][0]["a"].startswith("谈过两次")
+
+
+def test_what_was_already_written_is_kept(groq):
+    groq[1].append(Fake(200, sorted_reply()))
+    at = written_home()
+    d = doc(at)
+    d["options"][1]["name"], d["options"][1]["day"] = "搬回爸妈家", "七点起"
+    click(at, "sort")
+    click(at, "sort_take")
+    names = [o["name"] for o in doc(at)["options"]]
+    assert "搬回爸妈家" in names and "分手" in names
+
+
+def test_small_things_go_straight_to_settling(groq):
+    groq[1].append(Fake(200, sorted_reply(kind="small", stay="不去", paths=["去"])))
+    at = written_home("周末的同学聚会去不去")
+    click(at, "sort")
+    click(at, "sort_take")
+    assert at.session_state["view"] == "small"
+
+
+def test_a_choice_between_two_drops_the_status_quo(groq):
+    groq[1].append(Fake(200, sorted_reply(kind="try", stay="", paths=["公司A", "公司B"])))
+    at = written_home("两个公司都要我，周五前要回复")
+    click(at, "sort")
+    click(at, "sort_take")
+    assert [o["name"] for o in doc(at)["options"]] == ["公司A", "公司B"] and not any(o["status_quo"] for o in doc(at)["options"])
+
+
+def test_sorting_failures_leave_the_way_open(groq):
+    groq[1].extend([Fake(200, "嗯"), Fake(500)])
+    at = written_home()
+    click(at, "sort")
+    assert at.info
+    click(at, "next")
+    assert at.session_state["step"] == 2
+
+
+def test_danger_is_met_before_anything_is_sent(groq):
+    at = written_home("他喝了酒经常打我，我要不要走")
+    assert "findahelpline" in at.warning[0].value and groq[0] == []
+    assert not [b for b in at.button if b.key == "sort"]
+
+
+def test_sorting_never_says_which_to_take():
+    care, got = reader.parse_sort(sorted_reply(heard="你应该选分手。", paths=["分手"]).replace("你应该选分手。", "卡在不说话。"), HOME)
+    assert not care and got["heard"]
+    with pytest.raises(ValueError):
+        reader.parse_sort(sorted_reply(heard="我觉得你应该选分手。"), HOME)
+    with pytest.raises(ValueError):
+        reader.parse_sort(sorted_reply(stay="", paths=["分手"]), HOME)
+    assert reader.parse_sort('{"care": true}', HOME)[0]
+    assert reader.parse_sort(sorted_reply(kind="其他"), HOME)[1]["kind"] is None
+
+
+def test_the_sorting_example_is_well_formed():
+    for rules in (reader._SORT_ZH, reader._SORT_EN):
+        assert reader.parse_sort(rules[rules.index('{"care": false') :], HOME)[1]["kind"] == "talk"

@@ -4,9 +4,9 @@ from datetime import date
 import pytest
 
 from core import examples, playbook
-from core.analysis import analyze, missing, signal_gaps, triggers
+from core.analysis import all_alike, analyze, missing, signal_gaps, triggers
 from core.model import NONE, blank, mark, new_criterion, new_option, normalize
-from core.report import blocks, brief, calibration, change_lines, gut_note, tried_line, plan, stress, to_html, to_ics, to_markdown, verdict, worth_thinking
+from core.report import suggest_signals, blocks, brief, calibration, change_lines, gut_note, tried_line, plan, stress, to_html, to_ics, to_markdown, verdict, worth_thinking
 
 
 def make(marks, weights=(3, 3), **per_option):
@@ -115,7 +115,7 @@ def test_results_are_repeatable():
 
 
 def test_missing_points_to_the_right_step():
-    assert {m[0] for m in missing(blank())} == {"decision", "options", "scores"}
+    assert {m[0] for m in missing(blank())} == {"decision", "options"}
     assert analyze(blank()) is None
 
 
@@ -334,3 +334,74 @@ def test_verdicts_talk_about_life_not_method():
     for doc in CASES.values():
         title, body = verdict(doc, analyze(doc), "zh")
         assert not any(w in title + body for w in ("权重", "分数", "晃动", "%", "流派", "标准"))
+
+
+def lives(kind, marks=((2, 2), (4, 4)), **per_option):
+    doc = make(marks, status_quo=[True, False], **per_option)
+    doc["kind"] = kind
+    return doc
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+@pytest.mark.parametrize("marks", [((2, 2), (4, 4)), ((3, 3), (3, 3)), ((3, 4), (4, 3))])
+@pytest.mark.parametrize("kind", ["talk", "once"])
+def test_what_cannot_be_tried_is_never_told_to_try(kind, marks, lang):
+    """Nobody should be told to live a breakup for a day, or to get one small bit of it done."""
+    doc = lives(kind, marks, reversibility=[3, 3])
+    r = analyze(doc)
+    assert r.verdict != "route"
+    words = " ".join([*verdict(doc, r, lang), *(t for _, t in plan(doc, r, lang)), *suggest_signals(doc["options"][1], 14, lang, kind)])
+    for bad in ("挑一天，照", "试着过", "先过一段", "别签", "today's first", "Live it", "live one day", "Do not sign"):
+        assert bad not in words
+
+
+def test_a_small_thing_is_settled_the_same_day():
+    for sleep, emotion in (("ok", "mixed"), ("bad", "intense")):
+        doc = lives("small", reversibility=[1, 1])
+        doc["sleep"], doc["emotion"] = sleep, emotion
+        r = analyze(doc)
+        assert r.verdict == "go" and len(plan(doc, r, "zh")) == 1
+
+
+def test_an_unsettled_person_is_still_slowed_down_before_something_final():
+    doc = lives("once", reversibility=[3, 4])
+    doc["emotion"] = "intense"
+    assert analyze(doc).verdict == "steady"
+
+
+def test_untouched_marks_count_as_the_middle():
+    doc = lives(None)
+    doc["scores"] = {}
+    assert analyze(doc) and all_alike(doc)
+    b = doc["options"][1]["id"]
+    doc["scores"] = {b: {doc["criteria"][0]["id"]: 5}}
+    assert not all_alike(doc) and analyze(doc).lead.id == b
+
+
+def test_kind_and_answers_survive_a_file():
+    doc = lives("talk")
+    doc["asked"] = [{"q": "说过吗？", "a": "没有"}]
+    again = normalize(json.loads(json.dumps(doc)))
+    assert again["kind"] == "talk" and again["asked"] == doc["asked"]
+    assert normalize({"decision": "x", "options": [], "kind": "<b>", "asked": [5, {"a": "x"}]})["asked"] == []
+
+
+def test_talk_plan_names_the_person():
+    doc = lives("talk")
+    doc["people"] = "男朋友"
+    assert "男朋友" in plan(doc, analyze(doc), "zh")[0][1]
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_nobody_is_told_what_they_never_said(lang):
+    """One tap on “leave my job” must not come back as “go, you can turn back and it is bearable”."""
+    doc = lives(None, ((3, 3), (5, 5)))
+    for o in doc["options"]:
+        o["reversibility"] = o["severity"] = o["likelihood"] = None
+    r = analyze(doc)
+    text = " ".join(verdict(doc, r, lang))
+    assert r.verdict == "evidence"
+    assert not any(x in text for x in ("回得来", "熬得过去", "turn back if", "bearable"))
+    doc["options"][1]["reversibility"] = 4
+    text = " ".join(verdict(doc, analyze(doc), lang))
+    assert analyze(doc).verdict == "go" and not any(x in text for x in ("熬得过去", "bearable"))

@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
-VERSION = 6
+VERSION = 7
 MAX_DAYS = 400
 MAX_OPTIONS = 6
 MAX_CRITERIA = 8
@@ -14,6 +14,7 @@ MAX_CRITERIA = 8
 CONFIDENCE = ("guess", "some", "firsthand")
 SLEEP = ("good", "ok", "bad")
 EMOTION = ("calm", "mixed", "intense")
+KIND = ("try", "talk", "once", "small")  # can be lived first, needs a talk first, cannot be taken back, a small thing
 DEADLINE = ("none", "month", "week")
 REGRET = ("not_trying", "failing", "same")
 CHANCES = (10, 30, 50, 70, 90)
@@ -36,7 +37,7 @@ def new_option(name: str = "", **extra: Any) -> dict:
         "best": "",  # asked for by earlier versions; still shown when present
         "worst": "",
         "controls": "",
-        "reversibility": None,  # 1 very hard to undo .. 5 easy to undo
+        "reversibility": None,  # 1 very hard to undo .. 5 easy to undo. None: never answered, see `guess`
         "severity": None,  # 1 mild .. 5 hard to bear
         "likelihood": None,  # 1 unlikely .. 5 very likely
         "confidence": "some",
@@ -68,6 +69,8 @@ def blank(lang: str = "zh") -> dict:
     return {
         "version": VERSION,
         "decision": "",
+        "kind": None,  # one of KIND; decides what the plan may ask for
+        "asked": [],  # questions put to the person and what they answered: {"q", "a"}
         "today": "",  # an ordinary day now
         "people": "",  # who would live with the outcome
         "good_time": "",  # a time when life felt right
@@ -134,9 +137,24 @@ def second_round_done(doc: dict) -> bool:
     return bool(opts and doc["criteria"]) and all(again.get(o["id"], {}).get(c["id"]) for o in opts for c in doc["criteria"])
 
 
+GUESS = {"reversibility": 3, "severity": 3, "likelihood": 2}
+
+
+def guess(o: dict, k: str) -> int:
+    """The answer, or a middling stand-in for the arithmetic. Never say a stand-in back to the person as theirs."""
+    return o[k] or GUESS[k]
+
+
+MIDDLE = 3  # what an untouched mark stands for
+
+
+def first_mark(doc: dict, oid: str, cid: str) -> int:
+    return score(doc, oid, cid) or MIDDLE
+
+
 def mark(doc: dict, oid: str, cid: str) -> float:
     """The score the analysis uses: the average of both rounds once there are two."""
-    first = doc["scores"][oid][cid]
+    first = first_mark(doc, oid, cid)
     return (first + doc["scores_again"][oid][cid]) / 2 if second_round_done(doc) else float(first)
 
 
@@ -191,6 +209,9 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         doc[k] = _text(raw.get(k))
     doc["sleep"] = _choice(raw.get("sleep"), SLEEP, "ok")
     doc["emotion"] = _choice(raw.get("emotion"), EMOTION, "mixed")
+    doc["kind"] = _choice(raw.get("kind"), KIND, None)
+    if isinstance(raw.get("asked"), list):
+        doc["asked"] = [{"q": _text(x.get("q"), 300), "a": _text(x.get("a"), 1000)} for x in raw["asked"][-3:] if isinstance(x, dict) and _text(x.get("q"))]
     doc["deadline"] = _choice(raw.get("deadline"), DEADLINE, "none")
     doc["regret"] = _choice(raw.get("regret"), REGRET, None)
 

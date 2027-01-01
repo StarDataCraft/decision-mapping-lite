@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from core.analysis import HIGH_RISK, Result, Row
-from core.model import NONE, mark
+from core.model import guess, NONE, mark
 
 CAMPS = ("reason", "bounded", "safety", "explore", "values")
 LOSS = 2.0  # how much heavier a loss feels; published estimates range from about 1.3 to 2.25
@@ -44,7 +44,7 @@ def _top(rows: list[Row], key) -> Row:
 
 
 def _ruinous(o: dict) -> bool:
-    return o["reversibility"] <= 2 and (o["severity"] == 5 or (o["severity"] == 4 and o["likelihood"] >= 3))
+    return guess(o, "reversibility") <= 2 and (guess(o, "severity") == 5 or (guess(o, "severity") == 4 and guess(o, "likelihood") >= 3))
 
 
 def consult(doc: dict, r: Result | None) -> Panel | None:
@@ -95,7 +95,7 @@ def consult(doc: dict, r: Result | None) -> Panel | None:
     # Find out by going
     sit("options", "explore", r.route.first if r.route else None, "options" if r.route else "todo_route")
     sit("friston", "explore", _top(rows, lambda x: x.score + (0 if x.status_quo else x.high - x.score)))
-    light = [x for x in rows if opts[x.id]["severity"] <= 2 and x.risk < HIGH_RISK and not x.status_quo]
+    light = [x for x in rows if guess(opts[x.id], "severity") <= 2 and x.risk < HIGH_RISK and not x.status_quo]
     sit("taleb", "explore", _top(light, lambda x: x.high) if light else None, "taleb" if light else "taleb_none")
 
     # Who you are

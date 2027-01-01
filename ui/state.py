@@ -15,7 +15,7 @@ from core import examples
 from core.model import blank, clone
 
 ss = st.session_state
-STEPS = 6
+STEPS = 4
 
 
 def init(default_lang: str) -> None:
@@ -88,3 +88,10 @@ def bind(widget: Callable, label: str, *path: str, **kw: Any) -> Any:
             value = []
         ss[key] = value
     return widget(label, key=key, on_change=_save, args=(path, key), **kw)
+
+
+def unbind(*path: str) -> None:
+    """Forget the widgets at this path, so that they are drawn from the document again."""
+    start = f"{ss.gen}|{'|'.join(path)}|"
+    for k in [k for k in ss if isinstance(k, str) and k.startswith(start)]:
+        del ss[k]

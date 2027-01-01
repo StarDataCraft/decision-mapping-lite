@@ -38,7 +38,8 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
         {(1, 1): "一旦走上去很难回头，最坏的日子也不好熬", (1, 0): "一旦走上去很难回头", (0, 1): "最坏的日子不好熬"}
         if i == 0
         else {(1, 1): "it is hard to turn back from and its worst days would be heavy", (1, 0): "it is hard to turn back from", (0, 1): "its worst days would be heavy"}
-    ).get((int(hard), int(risky)), "")
+    ).get((int(hard), int(risky)), ("你还没想过，万一走错了会怎样", "you have not yet said what happens if it turns out wrong")[i])
+    bearable = next((o["severity"] or 5 for o in doc["options"] if o["id"] == a.id), 5) <= 4
     only = (
         ("其他路都会碰到你的底线，只剩这一条。", "Every other path crosses one of your limits, so this is the one left. ")[i] if b is None else ""
     )
@@ -61,6 +62,13 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
             f"“{a.name}” looks slightly better. But you can only guess what “{f.name}” is like, and “{then.name}” will still be there afterwards. Live it for a while and move on if it does not suit you."
             + (f" Be aware that this closes off {closes}." if closes else ""),
         )[i]
+    if r.kind == "small" and v in ("go", "stay"):
+        return (f"就「{a.name}」吧", f"Go with “{a.name}”")[i], (
+            "这是件小事，选错了也没什么。定了就放下，别再回头比。",
+            "It is a small thing, and a wrong pick costs little. Settle it, and do not reopen it.",
+        )[i]
+    if r.kind in ("talk", "once") and v in ("go", "evidence", "either", "test"):
+        return _before(doc, r, i)
     if v == "stay":
         return ("现在的日子，就是最好的那条", "The life you have is the best of these")[i], only + (
             "这不是没做决定，是你比过以后选了它。把最难受的那一处改一改，然后放下这件事。",
@@ -68,8 +76,8 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
         )[i]
     if v == "go":
         return (f"可以走「{a.name}」了", f"You can go with “{a.name}”")[i], only + (
-            "你在意的那些，它给得最多。走错了也回得来，最坏的日子也熬得过去。再想下去不会更清楚，过起来才会。",
-            "It gives you the most of what you care about. You can turn back if it is wrong, and its worst days are bearable. More thinking will not make it clearer. Living it will.",
+            f"你在意的那些，它给得最多。走错了也回得来{'，最坏的日子也熬得过去' if bearable else ''}。再想下去不会更清楚，过起来才会。",
+            f"It gives you the most of what you care about. You can turn back if it is wrong{', and its worst days are bearable' if bearable else ''}. More thinking will not make it clearer. Living it will.",
         )[i]
     if v == "evidence":
         return (f"想走「{a.name}」，先试着过几天", f"Drawn to “{a.name}”? Live it for a few days first")[i], only + (
@@ -84,6 +92,24 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
     return (f"「{a.name}」和「{b.name}」，光靠想分不出来", f"Thinking alone will not separate “{a.name}” and “{b.name}”")[i], (
         "它们给你的差不多，而你现在多半在猜。各过几天，比再想几个星期有用。",
         "They give you much the same, and for now you are mostly guessing. A few days of each will tell you more than weeks of thought.",
+    )[i]
+
+
+def _before(doc: dict, r: Result, i: int) -> tuple[str, str]:
+    """Verdicts for what cannot be tried out: something to be talked through first, or something that cannot be taken back."""
+    a, b = r.lead, r.second
+    clear = b is None or r.verdict in ("go", "evidence")
+    near = (f"你更靠近「{a.name}」", f"You lean towards “{a.name}”")[i]
+    level = ("这两边，你现在分不出轻重", "For now the two weigh much the same")[i]
+    if r.kind == "talk":
+        who = doc["people"].strip() or ("对方", "the other person")[i]
+        return near + ("，先把话说开", ", but talk first")[i] if clear else level, (
+            f"这件事不是你一个人想得完的，有一半答案在{who}那里。好好谈一次，再回来看，轻重可能会变。",
+            f"You cannot finish this one alone. Half of the answer is with {who}. Have one proper talk, then come back. The balance may shift.",
+        )[i]
+    return near + ("，但不用今天就做", ", but it need not be today")[i] if clear else level, (
+        f"这一步做了就很难回头，也没法先试。给自己 {r.days} 天：先在心里当作已经定了，谁也不用说，留意自己是松了口气，还是心里发沉。",
+        f"This cannot be tried out and is hard to take back. Give yourself {r.days} days. Carry on as if it were settled, tell no one, and notice whether you feel relief or a weight.",
     )[i]
 
 
@@ -121,15 +147,16 @@ def tried_line(doc: dict, oid: str, lang: str) -> str:
     name = o["name"].strip()
     if t.verdict == "none":
         return ""
+    verb = ("心里当作定了" if doc["kind"] == "once" else "照", "")[i]
     head = (
-        f"照「{name}」过了 {t.tried} 天，平均 {t.tried_mean:.1f}。" + (f"平常的 {t.usual} 天，平均 {t.usual_mean:.1f}。" if t.usual else ""),
+        f"{verb}「{name}」过了 {t.tried} 天，平均 {t.tried_mean:.1f}。" + (f"平常的 {t.usual} 天，平均 {t.usual_mean:.1f}。" if t.usual else ""),
         f"{t.tried} day{'s' if t.tried > 1 else ''} lived as “{name}”, {t.tried_mean:.1f} on average. " + (f"{t.usual} ordinary, {t.usual_mean:.1f}. " if t.usual else ""),
     )[i]
     return head + {
         "few": ("再多过几天，一两天说明不了什么。", "Live a few more. One or two days say little."),
         "no_usual": ("也记几天平常的日子，才有得比。", "Note a few ordinary days too, so there is something to compare."),
-        "better": ("那样的日子让你更有力气。", "Those days leave you with more energy."),
-        "worse": ("那样的日子更累。翻翻你写的句子，看是哪一部分累，那一部分能不能换掉。", "Those days wear you out more. Read back what you wrote, find which part does it, and see whether it can change."),
+        "better": ("那样想着的时候，你心里更松。", "You feel lighter with that one.") if doc["kind"] in ("once", "talk") else ("那样的日子让你更有力气。", "Those days leave you with more energy."),
+        "worse": ("那样想着的时候，你心里更沉。翻翻你写的句子，看是哪一刻沉下去的。", "You feel heavier with that one. Read back what you wrote and find the moment it sank.") if doc["kind"] in ("once", "talk") else ("那样的日子更累。翻翻你写的句子，看是哪一部分累，那一部分能不能换掉。", "Those days wear you out more. Read back what you wrote, find which part does it, and see whether it can change."),
         "same": ("两种日子差别不大。分数看不出来的，去看你写的句子。", "There is little between them. Where the numbers are silent, read what you wrote."),
     }[t.verdict][i]
 
@@ -339,10 +366,10 @@ def calibration(reviews: list[dict]) -> tuple[int, float, float] | None:
 
 
 def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tuple[date, str]]:
-    """The dated steps, with whatever the person chose to add on the second day."""
+    """The dated steps, starting with whatever the person chose to add."""
     start = start or date.today()
     steps = _steps(doc, r, lang, start)
-    return sorted([*steps, *((start + timedelta(days=1), x) for x in doc["added"])], key=lambda x: x[0])
+    return sorted([*((start, x) for x in doc["added"]), *steps], key=lambda x: x[0])
 
 
 def _steps(doc: dict, r: Result, lang: str, start: date) -> list[tuple[date, str]]:
@@ -376,17 +403,43 @@ def _steps(doc: dict, r: Result, lang: str, start: date) -> list[tuple[date, str
     lever = best_lever(o)
     n = r.days
     people = doc["people"].strip()
+    if r.kind == "small":
+        return [(on(1), (f"今天就定「{o['name']}」，做掉第一步，然后放下这件事", f"Settle on “{o['name']}” today, do the first bit of it, and let the question go")[i])]
+    if r.kind == "talk":
+        who = people or ("对方", "them")[i]
+        return [
+            (on(1), (f"写下两句话：你最想让{who}知道的一句，和你最想问的一句", f"Write two lines: the one thing you most want {who} to know, and the one you most want to ask")[i]),
+            (on(2), (f"挑一个大家都不赶时间的时候，跟{who}约好", f"Agree on a time with {who} when nobody is in a hurry")[i]),
+            (on(3 if n <= 3 else 5), ("谈的时候先问，听完再说你的。不用当场有结论", "When you talk, ask first and hear it out before saying yours. Nothing has to be settled on the spot")[i]),
+            (on(n if n <= 3 else 6), ("记下对方说了什么，和你听完是什么感觉", "Note what was said, and how you felt afterwards")[i]),
+            *([(on(n), ("带着听到的，回来再比一次", "Come back with what you heard and compare again")[i])] if n > 6 else []),
+        ]
+    if r.kind == "once":
+        other = next((x.name for x in (r.second, r.lead) if x and x.id != o["id"]), "")
+        steps = [
+            (on(1), (f"先在心里当作已经定了「{o['name']}」，照常过日子，谁也不用说。睡前记一句：松了口气，还是心里发沉", f"Carry on as if “{o['name']}” were settled, and tell no one. Before sleep, note one line: relief, or a weight?")[i]),
+        ]
+        if other:
+            steps.append((on(2 if n <= 3 else 4), (f"换过来，当作定了「{other}」，同样记一句", f"Now swap: carry on as if it were “{other}”, and note a line again")[i]))
+        if n > 3:
+            steps.append((on(n // 2 + 1), ("找一个走过这一步的人，问他哪一刻最难，后来是怎么过来的", "Find someone who has been through it. Ask which moment was hardest and how they got past it")[i]))
+        steps.append((on(n), ("读一遍这几天记的，再定。还是定不下来，就再约一个日子，到那天以前先不想", "Read back what you noted, then decide. If you still cannot, set another date and leave it alone until then")[i]))
+        return steps
     steps = [
         (
             on(1),
-            (f"把你写的那一天讲给{people}听，问问听完的感受" if people else "把你写的那一天讲给一个在乎你的人听，问问听完的感受",
-             f"Tell {people} about the day you described and ask how it sounds to them" if people else "Tell someone who cares about you about the day you described, and ask how it sounds")[i],
+            (
+                (f"把你写的那一天讲给{people}听，问问听完的感受" if people else "把你写的那一天讲给一个在乎你的人听，问问听完的感受",
+                 f"Tell {people} about the day you described and ask how it sounds to them" if people else "Tell someone who cares about you about the day you described, and ask how it sounds")
+                if o["day"].strip()
+                else (f"写几句：照「{o['name']}」过，一年后一个平常的星期二是什么样", f"Write a few lines: a plain Tuesday a year into “{o['name']}”")
+            )[i],
         ),
         (
             on(2),
             (f"开始做：{lever}", f"Start: {lever}")[i]
             if lever
-            else (f"为「{o['name']}」做一件今天就能做完的小事", f"Do one small thing towards “{o['name']}” that you can finish today")[i],
+            else (f"想一想照「{o['name']}」过一天，最先缺什么，今天就去准备好", f"Think what you would need first to live one day of “{o['name']}”, and get it ready today")[i],
         ),
     ]
     if n > 3:
@@ -409,8 +462,21 @@ def _steps(doc: dict, r: Result, lang: str, start: date) -> list[tuple[date, str
     return steps
 
 
-def suggest_signals(o: dict, days: int, lang: str) -> tuple[str, str]:
+def suggest_signals(o: dict, days: int, lang: str, kind: str | None = None) -> tuple[str, str]:
     """A draft the person can edit, in terms of days they can actually live and note down."""
+    if kind == "talk":
+        return (
+            ("谈完 1 周内，至少有 1 件事真的不一样了", "谈了 2 次，过了 1 周还是老样子")
+            if lang == "zh"
+            else ("Within 1 week of talking, at least 1 thing is really different", "After 2 talks and 1 week, nothing has changed")
+        )
+    if kind == "once":
+        k = 2 if days <= 3 else 3
+        return (
+            (f"当作已经定了，过 {k} 天，至少 2 天觉得松了口气", f"当作已经定了，过 {k} 天，至少 2 天心里发沉、想反悔")
+            if lang == "zh"
+            else (f"Living as if it were settled for {k} days, relief on at least 2", f"Living as if it were settled for {k} days, a weight and second thoughts on at least 2")
+        )
     n, good = (3, 2) if days > 3 else (2, 1)
     if lang == "zh":
         return f"{days} 天里照那样过 {n} 天，至少 {good} 天觉得有力气", f"{days} 天里照那样过 {n} 天，没有 1 天想再过一次"

@@ -8,10 +8,10 @@ from datetime import date, datetime, timedelta, timezone
 import streamlit as st
 
 from core import examples, panel, playbook, reader, report, schools
-from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, analyze, missing, signal_gaps, triggers
-from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, NONE, OUTSIDE, PICKS, blank, limits, named_options, new_criterion, new_option, normalize
+from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, all_alike, analyze, differences, missing, signal_gaps, triggers
+from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, MIDDLE, NONE, OUTSIDE, PICKS, blank, limits, named_options, new_criterion, new_option, normalize
 from ui import ai, parts, store
-from ui.state import STEPS, T, bind, go, init, load, set_lang, ss
+from ui.state import STEPS, T, bind, go, init, load, set_lang, ss, unbind
 
 esc = report.md_escape
 
@@ -47,7 +47,7 @@ def run(default_lang: str = "zh") -> None:
             label_visibility="collapsed", on_change=set_lang,
         )
 
-    {"map": page_map, "try": page_try, "stress": page_stress, "panel": page_panel, "review": page_review, "how": page_how}[ss.view]()
+    {"map": page_map, "try": page_try, "stress": page_stress, "panel": page_panel, "review": page_review, "how": page_how, "signals": page_signals, "small": page_small}[ss.view]()
 
     st.divider()
     if ss.view != "how":
@@ -73,7 +73,7 @@ def _set_view() -> None:
 
 
 def _show(view: str, step: int | None = None) -> None:
-    if view in ("how", "stress", "panel"):
+    if view in ("how", "stress", "panel", "signals"):
         ss.trail = [*ss.get("trail", []), ss.view][-8:]
     ss.view = view
     go(step or ss.step)
@@ -86,28 +86,25 @@ def _back() -> None:
     go(ss.step)
 
 
-# ---------- the six steps ----------
+# ---------- the four steps ----------
 
 
 def page_map() -> None:
-    names = [
-        T("现在", "Now"), T("几条路", "Paths"), T("在意的", "Matters"),
-        T("比一比", "Compare"), T("试一试", "Trial"), T("结果", "Result"),
-    ]
+    names = [T("说说看", "Say it"), T("几种日子", "Days"), T("比一比", "Compare"), T("结果", "Result")]
     ss.step_pick = ss.step
     st.segmented_control(
         T("步骤", "Step"), list(range(1, STEPS + 1)), format_func=lambda n: names[n - 1], key="step_pick",
         required=True, label_visibility="collapsed", on_change=lambda: go(ss.step_pick or ss.step), width="stretch",
     )
-    (step_question, step_paths, step_criteria, step_scores, step_signals, step_result)[ss.step - 1]()
+    onward = (step_question, step_paths, step_compare, step_result)[ss.step - 1]()
 
-    if ss.step < STEPS:
+    if ss.step < STEPS and onward != "own":
         with st.container(horizontal=True, horizontal_alignment="distribute"):
             if ss.step > 1:
                 st.button(T("上一步", "Back"), on_click=go, args=(ss.step - 1,), key="back")
             st.button(
-                T(f"下一步：{names[ss.step]}", f"Next: {names[ss.step]}"),
-                type="primary", on_click=go, args=(ss.step + 1,), key="next",
+                T("自己往下写", "Carry on by myself") if onward == "quiet" else T(f"下一步：{names[ss.step]}", f"Next: {names[ss.step]}"),
+                type="secondary" if onward == "quiet" else "primary", on_click=go, args=(ss.step + 1,), key="next",
             )
 
 
@@ -137,52 +134,24 @@ def _uploader(key: str, step: int, label: str) -> None:
         )
 
 
-def step_question() -> None:
+def step_question() -> str | None:
+    """Returns "own" when this step draws its own way forward, "quiet" when the plain one should step back."""
     if ss.pop("welcome_back", False):
         st.info(T("接着上次写的继续。", "Picking up where you left off."))
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.markdown(T("看看写好的例子：", "See a finished example:"), width="content")
-        for k, v in examples.TITLES.items():
-            st.button(T(*v), key=f"ex_{k}", on_click=lambda k=k: load(examples.load(k, ss.lang), STEPS, k))
-
     st.subheader(T("你在纠结什么？", "What are you stuck on?"))
     bind(
-        st.text_area, T("像跟朋友说话那样写就行", "Write it the way you would tell a friend"), "decision", height=90,
-        placeholder=T("例如：爸妈年纪大了，我要不要离开大城市？", "For example: my parents are getting older. Should I leave the big city?"),
+        st.text_area, T("像跟朋友说话那样，想到什么写什么", "Write it the way you would tell a friend, whatever comes to mind"), "decision", height=130,
+        placeholder=T("例如：爸妈年纪大了，我一个人在大城市上班，每天九点才到家。想回去，又怕回去了没有合适的工作", "For example: my parents are getting older and I work in a big city, home at nine every night. I want to go back, but I am afraid there is no work for me there"),
     )
-    bind(
-        st.text_area, T("你现在普通的一天，是怎么过的？", "What is an ordinary day like for you now?"), "today", height=110,
-        placeholder=T("几点起床，白天在做什么，和谁在一起，睡前在想什么", "When you get up, what fills the day, who you are with, what is on your mind before sleep"),
-    )
-    bind(
-        st.text_input, T("这个决定，还会改变谁的生活？（选填）", "Whose life would this change besides yours? (optional)"), "people",
-        placeholder=T("例如：爸妈和对象", "For example: my parents and my partner"),
-    )
-    bind(
-        st.segmented_control, T("最晚什么时候必须定？", "When do you have to decide by?"), "deadline",
-        options=["none", "month", "week"], required=True,
-        format_func={"none": T("没有期限", "No deadline"), "month": T("一个月内", "Within a month"), "week": T("一周内", "Within a week")}.get,
-    )
-
-    st.subheader(T("你最近怎么样？", "How have you been lately?"))
-    bind(
-        st.segmented_control, T("这一周睡得好吗？", "Have you slept well this week?"), "sleep",
-        options=["good", "ok", "bad"], required=True,
-        format_func={"good": T("不错", "Well"), "ok": T("一般", "So-so"), "bad": T("很差", "Badly")}.get,
-    )
-    bind(
-        st.segmented_control, T("想到这件事，心里是什么感觉？", "How does it feel to think about this?"), "emotion",
-        options=["calm", "mixed", "intense"], required=True,
-        format_func={"calm": T("平静", "Calm"), "mixed": T("有起伏", "Up and down"), "intense": T("很激烈", "Very intense")}.get,
-    )
-    if ss.doc["emotion"] == "intense" or ss.doc["sleep"] == "bad":
-        bind(
-            st.text_input, T("这一周，先照顾好自己的哪一件事？（选填）", "What one thing could you look after for yourself this week? (optional)"), "stabilizer",
-            placeholder=T("例如：每天 12 点前睡", "For example: in bed by midnight every night"),
-        )
-
+    if ai.sorter():
+        return "own"
+    with st.expander(T("还不想写？先看看别人的", "Not ready to write? Look at someone else's")):
+        with st.container(horizontal=True):
+            for k, v in examples.TITLES.items():
+                st.button(T(*v), key=f"ex_{k}", on_click=lambda k=k: load(examples.load(k, ss.lang), STEPS, k))
     with st.expander(T("接着上次的存档继续", "Continue from a saved file")):
         _uploader("up_map", 1, T("选择你下载过的 .json 存档", "Choose a .json file you downloaded"))
+    return "quiet" if ai.ready() else None
 
 
 def _add_option() -> None:
@@ -204,51 +173,56 @@ def _drop_option(oid: str) -> None:
         d["gut"] = None
 
 
-def step_paths() -> None:
-    st.subheader(T("有哪几条路？", "Which paths are there?"))
+def step_paths() -> str | None:
+    doc = ss.doc
+    opts = doc["options"]
+    if any(o["status_quo"] for o in opts):
+        st.subheader(T("你现在普通的一天，是怎么过的？", "What is an ordinary day like for you now?"))
+        bind(
+            st.text_area, T("几点起，做什么，和谁在一起，睡前在想什么", "When you get up, what fills the day, who you are with, what is on your mind before sleep"), "today", height=100,
+        )
+    st.subheader(T("换一条路，平常的一天会是什么样？", "On another path, what would an ordinary day be like?"))
     st.caption(
         T(
-            "两到六条。继续现在的日子也算一条，建议留着，好拿来比。",
-            "Two to six. Carrying on as you are is one of them, and worth keeping so there is something to compare with.",
+            "想一年后。别写最风光的那天，写一个平常的星期二：几点起，做什么，和谁吃饭，累不累。写不出来也没关系，那说明你还不了解它。",
+            "Think a year ahead. Not the best day but a plain Tuesday: when you get up, what you do, who you eat with, how tired you are. If nothing comes, that tells you how little you know about it yet.",
         )
     )
-    opts = ss.doc["options"]
     for n, o in enumerate(opts, 1):
         with st.container(border=True):
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 bind(
-                    st.text_input, T(f"第 {n} 条路", f"Path {n}"), "options", o["id"], "name", max_chars=80,
+                    st.text_input, T("照现在过下去", "Carrying on as now") if o["status_quo"] else T(f"第 {n} 条路", f"Path {n}"), "options", o["id"], "name", max_chars=80,
                     placeholder=T("给它起个短名字", "Give it a short name"),
                 )
                 st.button(
                     T("删除", "Remove"), key=f"del_{o['id']}", on_click=_drop_option, args=(o["id"],), disabled=len(opts) <= 2,
                 )
-            bind(
-                st.text_area,
-                T("就这样过下去，一年后普通的一天是什么样？", "If you carry on, what is an ordinary day like a year from now?")
-                if o["status_quo"]
-                else T("走了这条路，一年后普通的一天是什么样？", "A year into this path, what is an ordinary day like?"),
-                "options", o["id"], "day", height=110,
-                placeholder=T(
-                    "别写最风光的那天，写一个平常的星期二：几点起，做什么，和谁吃饭，累不累",
-                    "Not the best day. A plain Tuesday: when you get up, what you do, who you eat with, how tired you are",
-                ),
-            )
-            bind(st.text_input, T("最难的时候，会是什么样？", "What would it be like at its hardest?"), "options", o["id"], "worst")
-            if not o["status_quo"]:
+            if not o["status_quo"] or o["day"].strip():
                 bind(
-                    st.text_area, T("现在就能做的小事，一行一个（选填）", "Small things you could do now, one per line (optional)"), "options", o["id"], "controls", height=80,
-                    placeholder=T("例如：找个周三，下班后坐车回家吃顿饭", "For example: pick a Wednesday and go home for dinner after work"),
+                    st.text_area, T("一年后平常的一天", "A plain day a year on"), "options", o["id"], "day", height=100,
                 )
-            if o["best"].strip():
-                st.caption(T("你以前写过的顺利情况：", "What you wrote earlier about it going well: ") + esc(o["best"]))
+            with st.expander(T("再想细一点（选填）", "A little more (optional)")):
+                bind(st.text_input, T("最难的时候，会是什么样？", "What would it be like at its hardest?"), "options", o["id"], "worst")
+                if not o["status_quo"]:
+                    bind(
+                        st.text_area, T("现在就能做的小事，一行一个", "Small things you could do now, one per line"), "options", o["id"], "controls", height=80,
+                        placeholder=T("例如：找个周三，下班后坐车回家吃顿饭", "For example: pick a Wednesday and go home for dinner after work"),
+                    )
+                if o["best"].strip():
+                    st.caption(T("你以前写过的顺利情况：", "What you wrote earlier about it going well: ") + esc(o["best"]))
     st.button(T("加一条路", "Add a path"), on_click=_add_option, disabled=len(opts) >= MAX_OPTIONS, key="add_opt")
 
-    named = named_options(ss.doc)
+    named = named_options(doc)
     if len(named) >= 2:
         st.subheader(T("别想理由，你现在最想过哪种日子？", "Without giving reasons, which of these days do you want?"))
         labels = {o["id"]: esc(o["name"]) for o in named}
         bind(st.pills, T("直觉", "Gut feeling"), "gut", options=list(labels), format_func=lambda i: labels.get(i, ""), label_visibility="collapsed")
+        if (ss.get("sorted") or {}).get("state") != "ok":  # otherwise it was asked on the first step
+            ai.kind_picker()
+        if doc["kind"] == "small":
+            st.button(T("小事，就在这里定", "It is small, settle it here"), on_click=_show, args=("small",), key="to_small")
+    return None
 
 
 def _suggestions() -> list[str]:
@@ -276,98 +250,150 @@ def _drop_criterion(cid: str) -> None:
         row.pop(cid, None)
 
 
-def step_criteria() -> None:
-    st.subheader(T("什么时候，你觉得日子过对了？", "When did life feel right?"))
-    bind(
-        st.text_area, T("想一个具体的时候，哪怕只有几天。那时有什么？（选填）", "Think of a particular time, even a few days. What was there? (optional)"), "good_time", height=90,
-        placeholder=T("例如：去年国庆在家待了一周，每天陪我爸散步，晚上十点就困了", "For example: a week at home last autumn, a walk with my dad every day, sleepy by ten"),
-    )
-    st.subheader(T("你的日子里，不能少什么？", "What can your days not do without?"))
-    st.caption(
-        T(
-            "照着刚才想到的选。1 是有更好，5 是没有不行。总有几样比别的重要，别都选 5。",
-            "Go by what came to mind just now. 1 is nice to have, 5 is essential. Some matter more than others, so do not give everything a 5.",
-        )
-    )
-    crit = ss.doc["criteria"]
-    for c in crit:
-        with st.container(key=f"wrow_{c['id']}", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap="small"):
-            st.markdown(f"**{esc(c['name'])}**", width="content")
-            with st.container(horizontal=True, width="content", wrap=False, vertical_alignment="center"):
-                bind(
-                    st.segmented_control, c["name"], "criteria", c["id"], "weight", options=[1, 2, 3, 4, 5], required=True,
-                    label_visibility="collapsed",
-                )
-                st.button(
-                    "", icon=":material/close:", key=f"delc_{c['id']}", on_click=_drop_criterion, args=(c["id"],),
-                    type="tertiary", help=T(f"去掉「{c['name']}」", f"Remove “{c['name']}”"),
-                )
-    if len(crit) < MAX_CRITERIA:
-        st.pills(T("再加一条", "Add another"), _suggestions(), key="crit_pick", on_change=_add_criterion, args=("crit_pick",))
-        st.text_input(
-            T("或者自己写，按回车添加", "Or write your own and press Enter"), key="crit_new", max_chars=40,
-            on_change=_add_criterion, args=("crit_new",),
-        )
-    else:
-        st.caption(T("已经八条了。再多就分不清轻重，先去掉一条再加。", "That is eight. More would blur what matters, so remove one before adding."))
-
-    st.subheader(T('有什么是绝对不行的？', 'What is out of the question?'))
-    st.caption(
-        T('一行一条。会碰到它的路，别的再好也不会推荐给你。', 'One per line. A path that crosses one will not be recommended, however good it is otherwise.')
-    )
-    bind(
-        st.text_area, T('绝对不行的（选填）', 'Out of the question (optional)'), "limits", height=90, label_visibility="collapsed",
-        placeholder=T('例如：不和对象长期异地', 'For example: no long-term distance from my partner'),
-    )
+def _sync_marks(oid: str, enough: bool, key: str) -> None:
+    """Only what was just tapped changes, so finer marks set elsewhere are kept."""
+    row = ss.doc["scores"].setdefault(oid, {})
+    now = set(ss.get(key) or [])
+    for c in ss.doc["criteria"]:
+        cid = c["id"]
+        v = row.get(cid) or MIDDLE
+        was = v > MIDDLE if enough else v < MIDDLE
+        if (cid in now) != was:
+            row[cid] = (5 if enough else 1) if cid in now else MIDDLE
+    unbind("scores", oid)
 
 
-def step_scores() -> None:
-    doc = ss.doc
+def _sync_weights(key: str) -> None:
+    now = set(ss.get(key) or [])
+    for c in ss.doc["criteria"]:
+        if (c["id"] in now) != (c["weight"] == 5):
+            c["weight"] = 5 if c["id"] in now else 3
+    unbind("criteria")
+
+
+def step_compare() -> None:
+    doc, g = ss.doc, ss.gen
     opts, crit = named_options(doc), doc["criteria"]
-    st.subheader(T('在那样的日子里，这些够不够？', 'In days like that, is there enough of this?'))
-    if len(opts) < 2 or len(crit) < 2:
-        st.info(T('先写下两条路的名字，再留两样你在意的，才能比。', 'Name two paths and keep two things that matter, and then you can compare.'))
-        short = 2 if len(opts) < 2 else 3
-        st.button(T("去补上", "Fill that in"), on_click=go, args=(short,), key="fix_scores")
+    st.subheader(T("每种日子里，什么够，什么缺？", "In each of these days, what is there plenty of, and what is missing?"))
+    if len(opts) < 2:
+        st.info(T("先写下两条路的名字，才能比。", "Name two paths first, and then you can compare."))
+        st.button(T("去补上", "Fill that in"), on_click=go, args=(2,), key="fix_scores")
         return
-    st.caption(T("想着你写的那一天来选。1 几乎没有，5 很充足。", "Picture the day you described as you choose. 1 is almost none, 5 is plenty."))
-    written = [o for o in opts if o["day"].strip()]
-    if written:
-        with st.expander(T("再看一眼你写的那几天", "Look again at the days you described")):
-            for o in written:
-                st.markdown(f"**{esc(o['name'])}**  \n{esc(o['day'])}")
-    for c in crit:
-        with st.container(border=True):
-            st.markdown(f"**{esc(c['name'])}**")
-            for o in opts:
-                bind(st.segmented_control, esc(o["name"]), "scores", o["id"], c["id"], options=[1, 2, 3, 4, 5])
-
-    st.subheader(T('如果走错了', 'If it turns out wrong'))
-    lim = limits(doc)
+    st.caption(T("想着那样的一天来点。没点的当「一般」。", "Picture that day as you tap. What you leave alone counts as “some”."))
+    names = {c["id"]: esc(c["name"]) for c in crit}
     for o in opts:
+        row = doc["scores"].get(o["id"], {})
         with st.container(border=True):
             st.markdown(f"**{esc(o['name'])}**")
-            if o["worst"].strip():
-                st.caption(T('你写的最难的时候：', 'What you wrote about its hardest: ') + esc(o["worst"]))
-            bind(st.segmented_control, T('还回得来吗？1 很难，5 很容易', 'Could you come back from it? 1 very hard, 5 easily'), "options", o["id"], "reversibility", options=[1, 2, 3, 4, 5])
-            bind(st.segmented_control, T('最难的时候，有多难熬？1 还好，5 熬不过去', 'How hard would its worst be to bear? 1 fine, 5 unbearable'), "options", o["id"], "severity", options=[1, 2, 3, 4, 5])
-            bind(st.segmented_control, T('真会走到那一步吗？1 不太会，5 很可能', 'How likely is it to come to that? 1 unlikely, 5 very likely'), "options", o["id"], "likelihood", options=[1, 2, 3, 4, 5])
-            bind(
-                st.segmented_control, T('这样的日子，你有多了解？', 'How well do you know this kind of day?'), "options", o["id"], "confidence",
-                options=["guess", "some", "firsthand"], required=True,
-                format_func={"guess": T('全靠想象', 'Only imagining'), "some": T('听人说过', 'Heard from others'), "firsthand": T('自己过过', 'Lived it')}.get,
-            )
-            if lim:
-                bind(st.pills, T('它会碰到哪条绝对不行的？没有就不选', 'Does it cross anything out of the question? Leave empty if not'), "options", o["id"], "breaks", options=lim, format_func=esc, selection_mode="multi")
+            day = parts.day_of(doc, o)
+            if day:
+                st.caption(esc(day))
+            for enough, label in ((True, T("什么够？", "Plenty of")), (False, T("什么缺？", "Short of"))):
+                key = f"{'have' if enough else 'lack'}{g}_{o['id']}"
+                ss[key] = [c for c in names if ((row.get(c) or MIDDLE) > MIDDLE if enough else (row.get(c) or MIDDLE) < MIDDLE)]
+                st.pills(label, list(names), format_func=names.get, selection_mode="multi", key=key, on_change=_sync_marks, args=(o["id"], enough, key))
 
-    left = sum(m[2].get("n", 0) for m in missing(doc) if m[0] == "scores")
-    if left:
-        st.caption(T(f"还差 {left} 格没选。", f"{left} still to choose."))
+    st.subheader(T("哪一两样，最不能少？", "Which one or two can you least do without?"))
+    key = f"must{g}"
+    ss[key] = [c["id"] for c in crit if c["weight"] == 5]
+    st.pills(T("最不能少的", "Essential"), list(names), format_func=names.get, selection_mode="multi", key=key, on_change=_sync_weights, args=(key,), label_visibility="collapsed")
+
+    with st.expander(T("还有别的在意的？", "Anything else that matters?")):
+        if len(crit) < MAX_CRITERIA:
+            bind(
+                st.text_area, T("想一个日子过对了的时候，哪怕只有几天。那时有什么？（选填）", "Think of a time when life felt right, even a few days. What was there? (optional)"), "good_time", height=90,
+                placeholder=T("例如：去年国庆在家待了一周，每天陪我爸散步，晚上十点就困了", "For example: a week at home last autumn, a walk with my dad every day, sleepy by ten"),
+            )
+            st.text_input(
+                T("自己写一样，按回车添加", "Write one and press Enter"), key="crit_new", max_chars=40,
+                on_change=_add_criterion, args=("crit_new",), placeholder=T("例如：晚上有人一起吃饭", "For example: someone to have dinner with"),
+            )
+            st.pills(T("或者点一样加进来", "Or tap one to add it"), _suggestions(), key="crit_pick", on_change=_add_criterion, args=("crit_pick",))
+        else:
+            st.caption(T("已经八条了。再多就分不清轻重，先去掉一条再加。", "That is eight. More would blur what matters, so remove one before adding."))
+
+    with st.expander(T("想分得更细，或者去掉一样", "Finer marks, or remove something")):
+        st.markdown(f"**{T('有多重要？1 是有更好，5 是没有不行', 'How much does it matter? 1 is nice to have, 5 is essential')}**")
+        for c in crit:
+            with st.container(key=f"wrow_{c['id']}", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap="small"):
+                st.markdown(names[c["id"]], width="content")
+                with st.container(horizontal=True, width="content", wrap=False, vertical_alignment="center"):
+                    bind(st.segmented_control, c["name"], "criteria", c["id"], "weight", options=[1, 2, 3, 4, 5], required=True, label_visibility="collapsed")
+                    st.button(
+                        "", icon=":material/close:", key=f"delc_{c['id']}", on_click=_drop_criterion, args=(c["id"],), type="tertiary",
+                        help=T(f"去掉「{c['name']}」", f"Remove “{c['name']}”"), disabled=len(crit) <= 2,
+                    )
+        amount = {1: T("很少", "Little"), 2: T("偏少", "Less"), 3: T("一般", "Some"), 4: T("不少", "More"), 5: T("很多", "Lots")}
+        for c in crit:
+            st.markdown(f"**{names[c['id']]}**")
+            for o in opts:
+                doc["scores"].setdefault(o["id"], {}).setdefault(c["id"], MIDDLE)
+                bind(st.segmented_control, esc(o["name"]), "scores", o["id"], c["id"], options=[1, 2, 3, 4, 5], format_func=amount.get, required=True)
+
+    st.subheader(T("有什么是绝对不行的？", "What is out of the question?"))
+    bind(
+        st.text_area, T("一行一条（选填）。会碰到它的路，别的再好也不会推荐给你", "One per line (optional). A path that crosses one will not be recommended, however good it is otherwise"), "limits", height=80,
+        placeholder=T("例如：不和对象长期异地", "For example: no long-term distance from my partner"),
+    )
+    lim = limits(doc)
+    if lim:
+        for o in opts:
+            bind(
+                st.pills, T(f"「{esc(o['name'])}」会碰到哪条？没有就不选", f"Does “{esc(o['name'])}” cross any? Leave empty if not"), "options", o["id"], "breaks",
+                options=lim, format_func=esc, selection_mode="multi",
+            )
+
+    back = {1: T("很难", "No"), 2: T("不容易", "Hardly"), 3: T("费点劲", "With effort"), 4: T("不难", "Fairly"), 5: T("随时", "Easily")}
+    leave = [o for o in opts if not o["status_quo"]]
+    if doc["kind"] not in ("once", "small") and leave:  # for those the answer is already known
+        st.subheader(T("万一走错了，还回得来吗？", "If it turns out wrong, could you come back?"))
+        for o in leave:
+            bind(st.segmented_control, esc(o["name"]), "options", o["id"], "reversibility", options=[1, 2, 3, 4, 5], format_func=back.get)
+    with st.expander(T("最难的时候，会有多难？（选填）", "How hard could it get? (optional)")):
+        for n, o in enumerate(opts):
+            if n:
+                st.divider()
+            st.markdown(f"**{esc(o['name'])}**")
+            if o["worst"].strip():
+                st.caption(T("你写的最难的时候：", "What you wrote about its hardest: ") + esc(o["worst"]))
+            bind(st.segmented_control, T("最难的时候，有多难熬？1 还好，5 熬不过去", "How hard would its worst be to bear? 1 fine, 5 unbearable"), "options", o["id"], "severity", options=[1, 2, 3, 4, 5])
+            bind(st.segmented_control, T("真会走到那一步吗？1 不太会，5 很可能", "How likely is it to come to that? 1 unlikely, 5 very likely"), "options", o["id"], "likelihood", options=[1, 2, 3, 4, 5])
+            bind(
+                st.segmented_control, T("这样的日子，你有多了解？", "How well do you know this kind of day?"), "options", o["id"], "confidence",
+                options=["guess", "some", "firsthand"], required=True,
+                format_func={"guess": T("全靠想象", "Only imagining"), "some": T("听人说过", "Heard from others"), "firsthand": T("自己过过", "Lived it")}.get,
+            )
+
+    st.subheader(T("最后，你最近怎么样？", "Last, how have you been lately?"))
+    bind(
+        st.segmented_control, T("这一周睡得好吗？", "Have you slept well this week?"), "sleep",
+        options=["good", "ok", "bad"], required=True,
+        format_func={"good": T("不错", "Well"), "ok": T("一般", "So-so"), "bad": T("很差", "Badly")}.get,
+    )
+    bind(
+        st.segmented_control, T("想到这件事，心里是什么感觉？", "How does it feel to think about this?"), "emotion",
+        options=["calm", "mixed", "intense"], required=True,
+        format_func={"calm": T("平静", "Calm"), "mixed": T("有起伏", "Up and down"), "intense": T("很激烈", "Very intense")}.get,
+    )
+    if doc["emotion"] == "intense" or doc["sleep"] == "bad":
+        bind(
+            st.text_input, T("这一周，先照顾好自己的哪一件事？（选填）", "What one thing could you look after for yourself this week? (optional)"), "stabilizer",
+            placeholder=T("例如：每天 12 点前睡", "For example: in bed by midnight every night"),
+        )
+    bind(
+        st.segmented_control, T("最晚什么时候必须定？", "When do you have to decide by?"), "deadline",
+        options=["none", "month", "week"], required=True,
+        format_func={"none": T("没有期限", "No deadline"), "month": T("一个月内", "Within a month"), "week": T("一周内", "Within a week")}.get,
+    )
+    bind(
+        st.text_input, T("除了你，还会改变谁的生活？（选填）", "Whose life would this change besides yours? (optional)"), "people",
+        placeholder=T("例如：爸妈和对象", "For example: my parents and my partner"),
+    )
 
 
 def _draft(oid: str, days: int) -> None:
     o = next(x for x in ss.doc["options"] if x["id"] == oid)
-    commit, stop = report.suggest_signals(o, days, ss.lang)
+    commit, stop = report.suggest_signals(o, days, ss.lang, ss.doc["kind"])
     for k, v in (("commit", commit), ("stop", stop)):
         if not o[k].strip():
             o[k] = v
@@ -382,10 +408,15 @@ def _signal(o: dict, k: str, label: str, hint: str) -> None:
         st.caption(T(f"加上{need}，到时候才好判断。", f"Add {need}, so you can tell when it happens."))
 
 
-def step_signals() -> None:
+def page_signals() -> None:
     doc = ss.doc
     r = analyze(doc)
-    st.subheader(T("先过几天，怎么知道合不合适？", "After a few days of it, how will you know?"))
+    st.subheader(
+        {
+            "talk": T("谈过以后，怎么知道有没有用？", "Once you have talked, how will you know it helped?"),
+            "once": T("心里当作定了以后，怎么看出来？", "Carrying on as if it were settled, what will tell you?"),
+        }.get(doc["kind"], T("先过几天，怎么知道合不合适？", "After a few days of it, how will you know?"))
+    )
     st.caption(
         T(
             "趁现在心里清楚，先写下来。真过起来会累、会心软，到时候就照这个看。",
@@ -400,7 +431,7 @@ def step_signals() -> None:
         st.caption(T('只写需要去试的那几条。', 'Only for the paths that call for a trial.'))
     if not opts:
         st.info(T('还没有写下几条路。', 'No paths written down yet.'))
-        st.button(T('去写', 'Write them down'), on_click=go, args=(2,), key="fix_signals")
+        st.button(T('去写', 'Write them down'), on_click=_show, args=("map", 2), key="fix_signals")
     for o in opts:
         with st.container(border=True):
             st.markdown(f"**{esc(o['name'])}**")
@@ -424,6 +455,7 @@ def step_signals() -> None:
         st.segmented_control, T("哪种后悔更难受？", "Which regret would be harder?"), "regret", options=["not_trying", "failing", "same"],
         format_func={"not_trying": T("没去试", "Not having tried"), "failing": T("试了却不行", "Trying and it not working"), "same": T("差不多", "About the same")}.get,
     )
+    st.button(T("写好了，回到结果", "Done, back to the result"), type="primary", on_click=_show, args=("map", STEPS), key="signals_done")
 
 
 def _save_file() -> bytes:
@@ -447,8 +479,7 @@ def step_result() -> None:
             "criteria": T('至少留两样你在意的', 'Keep at least two things that matter'),
         }
         for n, (code, step, info) in enumerate(gaps):
-            label = text.get(code) or T(f"「{info.get('name')}」还差 {info.get('n')} 格没选", f"“{info.get('name')}” has {info.get('n')} left to choose")
-            st.button(esc(label), on_click=go, args=(step,), key=f"gap_{n}", icon=":material/edit:")
+            st.button(esc(text[code]), on_click=go, args=(step,), key=f"gap_{n}", icon=":material/edit:")
         return
 
     if reader.in_danger(doc) and not ss.get("im_ok"):
@@ -460,7 +491,13 @@ def step_result() -> None:
     if doc["decision"].strip():
         st.caption(esc(doc["decision"]))
     st.html(f"<h2 lang='{ss.lang}' class='dm-verdict' style='padding:0'>{parts.escape(title)}</h2><p class='dm-lede'>{parts.escape(body)}</p>")
-    if r.verdict == "either":
+    if all_alike(doc) and doc["kind"] != "small":
+        st.info(T("你还没点出这些日子哪里不一样，所以现在看起来都差不多。", "You have not marked where these days differ yet, so they all look alike."))
+        st.button(T("去点几下", "Mark a few"), on_click=go, args=(3,), key="to_marks")
+    elif differences(doc) < 3 and doc["kind"] != "small":
+        st.info(T("你只点出了一两处不一样，这个结果还很单薄。多点几处，会更像你。", "You have marked only one or two differences, so this result is thin. A few more will make it yours."))
+        st.button(T("再点几处", "Mark a few more"), on_click=go, args=(3,), key="to_marks")
+    elif r.verdict == "either":
         _coin(r)
 
     shown = list(dict.fromkeys(x.id for x in (r.target, r.lead, r.second) if x))[:2]
@@ -477,18 +514,22 @@ def step_result() -> None:
     if gut:
         st.markdown(esc(gut))
 
+    if doc["kind"] is None:  # what to do next depends on it
+        ai.kind_picker()
     trying = r.verdict not in ("weak", "blocked", "steady", "stay")
-    st.subheader(T("先过一小段", "Live a small piece of it first") if trying else T("接下来", "What to do now"))
+    kind = doc["kind"]
+    lived = kind in (None, "try")
+    st.subheader(T("先过一小段", "Live a small piece of it first") if trying and lived else T("接下来", "What to do now"))
     steps = report.plan(doc, r, ss.lang, now)
     parts.timeline(steps)
     with st.container(horizontal=True):
-        if trying:
-            st.button(T("开始试着过", "Start living it"), type="primary", on_click=_show, args=("try",), key="to_try")
+        if trying and kind != "small":
+            st.button(T("开始试着过", "Start living it") if lived else T("每天记一句", "Note a line a day"), type="primary", on_click=_show, args=("try",), key="to_try")
         st.download_button(
             T("加到日历", "Add to calendar"), report.to_ics(steps, doc["decision"]).encode(), "decision_plan.ics", "text/calendar",
             on_click="ignore", icon=":material/event:", key="dl_ics",
         )
-    if trying:
+    if trying and kind != "small":
         _signals_summary(doc, r)
 
     ai.section("result")
@@ -514,7 +555,7 @@ def step_result() -> None:
         st.download_button(T("备忘录（可打印）", "Memo (printable)"), report.to_html(memo, ss.lang).encode(), f"decision_memo_{stamp}.html", "text/html", on_click="ignore", key="dl_html")
         st.download_button(T("备忘录（Markdown）", "Memo (Markdown)"), report.to_markdown(memo).encode(), f"decision_memo_{stamp}.md", "text/markdown", on_click="ignore", key="dl_md")
     with st.container(horizontal=True):
-        st.button(T("回去改", "Go back and change things"), on_click=go, args=(4,), key="to_scores")
+        st.button(T("回去改", "Go back and change things"), on_click=go, args=(3,), key="to_scores")
         with st.popover(T("重新开始", "Start over")):
             st.markdown(T("现在写的内容会清空，包括记在这台设备上的。", "Everything you wrote will be cleared, including what is kept on this device."))
             st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart, key="restart")
@@ -570,11 +611,62 @@ def _signals_summary(doc: dict, r: Result) -> None:
     st.subheader(T('到时候看什么', 'What to look for'))
     o = report.target(doc, r)
     if not (o["commit"].strip() or o["stop"].strip()):
-        st.markdown(T("还没写怎么算合适、怎么算不合适。", "You have not yet said what would show that it suits you, or does not."))
-        st.button(T("现在写", "Write them now"), on_click=go, args=(5,), key="to_signals")
+        st.markdown(T("到时候会累、会心软。趁现在心里清楚，先写下看到什么就继续、看到什么就停。", "Later you will be tired or soft-hearted. While your head is clear, write what would make you go on and what would make you stop."))
+        st.button(T("现在写", "Write them now"), on_click=_show, args=("signals",), key="to_signals")
         return
     st.markdown(f"**{T('这样就继续', 'Go on if')}**  \n{esc(o['commit']) or '–'}")
     st.markdown(f"**{T('这样就停下', 'Stop if')}**  \n{esc(o['stop']) or '–'}")
+
+
+def page_small() -> None:
+    """A small thing gets two minutes, not a comparison."""
+    doc = ss.doc
+    st.subheader(T("小事，两分钟定下来", "A small thing. Two minutes"))
+    if doc["decision"].strip():
+        st.caption(esc(doc["decision"]))
+    opts = named_options(doc)
+    if len(opts) < 2:
+        st.markdown(T("先写下两个选择。", "Write down two choices first."))
+        st.button(T("去写", "Write them down"), on_click=_show, args=("map", 2), type="primary", key="small_fix")
+        return
+    labels = {o["id"]: esc(o["name"]) for o in opts}
+    bind(st.pills, T("想象已经定了。哪个让你松一口气？", "Imagine it is settled. Which one brings relief?"), "gut", options=list(labels), format_func=lambda i: labels.get(i, ""))
+    picked = doc["gut"]
+    if not picked:
+        st.button(T("分不出来，抛一下", "Cannot tell, toss for it"), on_click=_toss_small, key="toss_small", icon=":material/paid:")
+    else:
+        if ss.pop("tossed", False):
+            st.markdown(T("抛出来的是它。要是心里一沉，就选另一个。", "That is what came up. If your heart sank, take the other one."))
+        st.html(f"<h2 lang='{ss.lang}' class='dm-verdict' style='padding:0'>{parts.escape(T('就「' + labels_plain(opts, picked) + '」', 'Go with “' + labels_plain(opts, picked) + '”'))}</h2>")
+        st.markdown(T("今天就做第一步。定了就放下，别再回头比。", "Do the first bit today. It is settled, so let the question go."))
+        if doc["added"]:
+            parts.bullet_list(doc["added"])
+    with st.container(horizontal=True):
+        st.button(T("其实没那么小，细细比一比", "It is not that small, compare properly"), on_click=_not_small, key="not_small")
+        with st.popover(T("换一件事", "Another question")):
+            st.markdown(T("现在写的内容会清空。", "What you wrote will be cleared."))
+            st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart_from, key="small_restart")
+
+
+def labels_plain(opts: list[dict], oid: str) -> str:
+    return next((o["name"].strip() for o in opts if o["id"] == oid), "")
+
+
+def _toss_small() -> None:
+    ss.doc["gut"] = secrets.choice(named_options(ss.doc))["id"]
+    ss.tossed = True
+    unbind("gut")
+
+
+def _not_small() -> None:
+    ss.doc["kind"] = None
+    unbind("kind")
+    _show("map", 2)
+
+
+def _restart_from() -> None:
+    ss.view = "map"
+    _restart()
 
 
 # ---------- living it ----------
@@ -620,15 +712,28 @@ def page_try() -> None:
     o = _trying(doc, r)
     if ss.pop("welcome_back", False):
         st.info(T("你回来了，接着记今天。", "Welcome back. Carry on with today."))
-    st.subheader(T("先过几天，再做决定", "Live a few days of it, then decide"))
+    kind = doc["kind"]
+    st.subheader(
+        {
+            "talk": T("谈过以后，记一记", "Keep a note once you have talked"),
+            "once": T("先当作已经定了", "Carry on as if it were settled"),
+        }.get(kind, T("先过几天，再做决定", "Live a few days of it, then decide"))
+    )
     if o is None:
         st.markdown(T("先写下几条路，看看哪一条值得试。", "Write down your paths first and see which one is worth trying."))
-        st.button(T("去写", "Write them down"), on_click=_show, args=("map", 6 if named_options(doc) else 1), type="primary", key="try_fix")
+        st.button(T("去写", "Write them down"), on_click=_show, args=("map", STEPS if named_options(doc) else 1), type="primary", key="try_fix")
         return
-    if o["day"].strip():
+    if o["day"].strip() and kind != "talk":
         parts.day_quote(o["name"], o["day"])
     st.markdown(
-        T(
+        {
+            "talk": T("谈之前、谈之后都可以记。记下说了什么，和你听完是什么感觉。", "Before or after the talk, both are worth noting. Write what was said and how you felt afterwards."),
+            "once": T(
+                "谁也不用说。今天就当心里已经选了其中一个，照常过日子，睡前记一句：松了口气，还是心里发沉。过两天换另一个。",
+                "Tell no one. Go through today as if you had settled on one of them, and before sleep note whether you felt relief or a weight. After two days, swap.",
+            ),
+        }.get(kind)
+        or T(
             "挑一天，照这样过。过不了的部分，去陪正在过这种日子的人待半天，问他昨天是怎么过的。别只问喜不喜欢，多问细节。",
             "Pick a day and live it this way. For the parts you cannot, spend half a day with someone who does, and ask how yesterday went. Ask for details, not just whether they like it.",
         )
@@ -636,15 +741,16 @@ def page_try() -> None:
 
     st.subheader(T("今天过得怎么样？", "How was today?"))
     opts = named_options(doc)
-    names = {NONE: T("平常的一天", "An ordinary day")} | {x["id"]: esc(x["name"]) for x in opts if not x["status_quo"]}
-    st.pills(T("今天照哪种日子过的？", "Which kind of day was it?"), list(names), format_func=names.get, key=f"day_path{g}")
+    names = {NONE: T("平常的一天", "An ordinary day")} | {x["id"]: esc(x["name"]) for x in opts if kind == "once" or not x["status_quo"]}
+    if kind != "talk":  # a talk is not a path being lived
+        st.pills(T("今天，心里当作选了哪个？", "Which one did you carry as settled today?") if kind == "once" else T("今天照哪种日子过的？", "Which kind of day was it?"), list(names), format_func=names.get, key=f"day_path{g}")
     feel = st.segmented_control(
-        T("到了晚上，你是什么状态？1 被掏空，5 很有力气", "How are you by evening? 1 drained, 5 full of energy"), [1, 2, 3, 4, 5], key=f"day_feel{g}",
+        T("到了晚上，心里怎么样？1 很沉，5 很松", "By evening, how did it sit with you? 1 heavy, 5 light") if kind in ("once", "talk") else T("到了晚上，你是什么状态？1 被掏空，5 很有力气", "How are you by evening? 1 drained, 5 full of energy"), [1, 2, 3, 4, 5], key=f"day_feel{g}",
     )
     st.text_input(
-        T("一句话：今天哪一刻，最像或最不像你想要的日子？", "One line: which moment was most, or least, like the life you want?"), key=f"day_note{g}", max_chars=300,
+        T("一句话：今天哪一刻，你留意到了自己的心情？", "One line: when today did you notice how you felt?") if kind in ("once", "talk") else T("一句话：今天哪一刻，最像或最不像你想要的日子？", "One line: which moment was most, or least, like the life you want?"), key=f"day_note{g}", max_chars=300,
     )
-    st.button(T("记下今天", "Save today"), type="primary", disabled=not (feel and ss.get(f"day_path{g}")), on_click=_log_day, key="log_day")
+    st.button(T("记下今天", "Save today"), type="primary", disabled=not (feel and (kind == "talk" or ss.get(f"day_path{g}"))), on_click=_log_day, key="log_day")
     if ss.pop("day_logged", False):
         later = "" if ss.get("remember") else T("想明天接着记，打开下面的开关，或者下载存档。", " To carry on tomorrow, turn on the switch below or save a file.")
         st.success(T("记下了。", "Saved.") + later)
@@ -709,7 +815,12 @@ def page_review() -> None:
 
     o = _trying(doc, r)
     st.markdown(esc(doc["decision"]))
-    st.markdown(T(f"你试的是「{esc(o['name'])}」。", f"The path you are trying is “{esc(o['name'])}”."))
+    kind = doc["kind"]
+    st.markdown(
+        T(f"你当时更靠近「{esc(o['name'])}」。", f"Back then you leaned towards “{esc(o['name'])}”.")
+        if kind in ("talk", "once")
+        else T(f"你试的是「{esc(o['name'])}」。", f"The path you are trying is “{esc(o['name'])}”.")
+    )
     if o["day"].strip():
         parts.day_quote(T("你当时想象的一天", "The day you imagined"), o["day"])
     said = report.tried_line(doc, o["id"], ss.lang)
@@ -730,6 +841,18 @@ def page_review() -> None:
     if c and s:
         if s == "yes" and c == "yes":
             msg = T('两样都出现了，说明当初写得不够清楚。改一改，再过几天。', 'Both happened, so what you wrote was not clear enough. Rewrite it and live a few more days.')
+        elif kind == "talk" and "yes" in (c, s):
+            msg = (
+                T("谈有用。接着谈下去，也可以带着听到的回来再比一次。", "Talking helped. Keep at it, or come back with what you heard and compare again.")
+                if c == "yes"
+                else T("谈过了，还是老样子。这也是答案的一部分。带着它回来再比一次。", "You talked, and nothing changed. That is part of the answer too. Bring it back and compare again.")
+            )
+        elif kind == "once" and "yes" in (c, s):
+            msg = (
+                T("当作定了的那几天，你心里是松的。可以开始想这一步怎么走、先告诉谁，不用赶。", "You felt lighter while it was settled. You can start thinking about how to take the step and whom to tell first. There is no rush.")
+                if c == "yes"
+                else T("当作定了的那几天，你心里是沉的。先别做这一步。找出沉下去的那一刻，它在告诉你还有什么没安顿好。", "You felt heavy while it was settled. Do not take the step yet. Find the moment it sank, because something there is still unsettled.")
+            )
         elif s == "yes":
             msg = T('不适合的样子出现了。这是你心里清楚的时候写下的，信它。停下不是失败，是你提前知道了。', 'What you feared showed up. You wrote this while your head was clear, so trust it. Stopping is not failing. You found out early.')
         elif c == "yes":
@@ -773,7 +896,7 @@ def page_review() -> None:
                 T("下载新存档", "Download the new file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json",
                 on_click="ignore", key="dl_review",
             )
-            st.button(T('带着这些，再比一次', 'Compare again with what you know now'), on_click=_show, args=("map", 4), key="rv_again")
+            st.button(T('带着这些，再比一次', 'Compare again with what you know now'), on_click=_show, args=("map", 3), key="rv_again")
 
     _calibration()
 
@@ -798,7 +921,7 @@ def _calibration() -> None:
         st.error(T(f"有 {bad} 个文件打不开，已跳过。", f"{bad} could not be opened and were skipped."))
     got = report.calibration([x for v in docs.values() for x in v])
     if not got:
-        st.markdown(T('还没有可以对照的。在「试一试」那步估一个可能性，回头看时就会出现在这里。', 'Nothing to check yet. Give a chance at the Trial step and it will show up here when you look back.'))
+        st.markdown(T('还没有可以对照的。在「到时候看什么」里估一个可能性，回头看时就会出现在这里。', 'Nothing to check yet. Give a chance under “What to look for” and it will show up here when you look back.'))
         return
     n, said, came = got
     st.markdown(
@@ -828,7 +951,7 @@ def page_stress() -> None:
         st.markdown(
             T('先把前面几步写完，并且至少有两条路不碰你说的绝对不行的事。', 'Finish the earlier steps, with at least two paths that cross nothing you ruled out.')
         )
-        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", 6), type="primary", key="stress_fix")
+        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", STEPS), type="primary", key="stress_fix")
         return
     st.markdown(
         T(
@@ -991,7 +1114,7 @@ def page_panel() -> None:
         st.markdown(
             T('先把前面几步写完，并且至少有两条路不碰你说的绝对不行的事。', 'Finish the earlier steps, with at least two paths that cross nothing you ruled out.')
         )
-        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", 6), type="primary", key="panel_fix")
+        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", STEPS), type="primary", key="panel_fix")
         return
     st.caption(T("一个人想久了，容易只剩一个角度。", "Think alone for long enough and only one angle is left."))
     opts = named_options(doc)
@@ -1058,7 +1181,11 @@ def page_how() -> None:
     st.markdown(
         T(
             f"""
-结论全部来自看得见的算术，AI 不参与。只有你点了「读一读」，AI 才会读一遍你写的话，从里面挑出一到三样给你。它不知道哪条路领先，也不知道你偏向哪条；每一样都要能在你的原文里找到依据，找不到的会被丢掉。
+结论全部来自看得见的算术，AI 不参与打分，也不替你选。它只在你点了以后做两件事：「陪我理一理」，把你写的话理成几条路和你在意的东西，改不改由你；「读一读」，从你写的话里挑出一到三样给你，每一样都要能在原文里找到依据。它不知道哪条路领先，也不知道你偏向哪条。
+
+**哪种事，走哪种路。** 能先试的，先过几天。牵扯别人的，先谈。做了难回头又没法试的，先在心里当作定了，过几天再看。小事，当场就定。这是这里的经验做法，不是研究结论。
+
+**没点的格子**都当「一般」。没答的「还回得来吗」，计算时按中等难度，结论里会说明你还没答，不会叫你直接动手。
 
 **得分。** 每条标准的 1 到 5 分按权重平均，再换算成 0 到 100。
 
@@ -1089,7 +1216,11 @@ def page_how() -> None:
 这些分界线是经验值，不是科学常数。
 """,
             f"""
-The conclusion is all visible arithmetic, with no AI involved. Only if you press “Read it” does an AI read what you wrote and pick out one to three things for you. It is not told which path leads or which you lean towards, and anything it cannot tie to your own words is thrown away.
+The conclusion is all visible arithmetic. AI gives no marks and does not choose for you. It does two things, and only when you press the button: “Help me sort this out” turns what you wrote into paths and things you care about, which you can change; “Read it” picks one to three things out of your words, each tied to something you wrote. It is not told which path leads or which you lean towards.
+
+**Different things, different ways.** What you can try, you live for a few days first. What involves someone else, you talk about first. What cannot be tried or taken back, you carry as if it were settled for a while. Small things get settled on the spot. This is the app's rule of thumb, not a research finding.
+
+**Marks you leave alone** count as “some”. If you skip “could you come back?”, a middling answer is used for the arithmetic. The conclusion will say you have not answered, and will not tell you to go ahead.
 
 **Score.** Your 1 to 5 marks are averaged by weight and rescaled to 0 to 100.
 

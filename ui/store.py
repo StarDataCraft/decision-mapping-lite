@@ -8,7 +8,7 @@ import json
 
 import streamlit as st
 
-from core.analysis import analyze
+from core.analysis import all_alike, analyze
 from core.model import normalize
 from ui.state import go, load, ss
 
@@ -56,7 +56,7 @@ def sync() -> None:
         load(doc)
         ss.remember = ss.welcome_back = True
         r = analyze(doc)
-        if r and r.target:
+        if doc["days"] or (r and r.target and not all_alike(doc)):
             ss.view = "try"
         elif doc["decision"]:
             go(2)
