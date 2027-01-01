@@ -7,10 +7,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import streamlit as st
 
-from core import examples, panel, playbook, report, schools
+from core import examples, panel, playbook, reader, report, schools
 from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, analyze, missing, signal_gaps, triggers
 from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, NONE, OUTSIDE, PICKS, blank, limits, named_options, new_criterion, new_option, normalize
-from ui import parts, store
+from ui import ai, parts, store
 from ui.state import STEPS, T, bind, go, init, load, set_lang, ss
 
 esc = report.md_escape
@@ -451,6 +451,10 @@ def step_result() -> None:
             st.button(esc(label), on_click=go, args=(step,), key=f"gap_{n}", icon=":material/edit:")
         return
 
+    if reader.in_danger(doc) and not ss.get("im_ok"):
+        ai.care_message()
+        st.button(T("我没事，继续看", "I am all right, go on"), on_click=lambda: ss.update(im_ok=True), key="im_ok_button")
+        return
     now = today()
     title, body = report.verdict(doc, r, ss.lang)
     if doc["decision"].strip():
@@ -486,6 +490,8 @@ def step_result() -> None:
         )
     if trying:
         _signals_summary(doc, r)
+
+    ai.section("result")
 
     st.subheader(T("想得再深一点", "Go a little deeper"))
     if r.lead and r.second:
@@ -664,6 +670,7 @@ def page_try() -> None:
                     "", icon=":material/close:", key=f"dd_{n}_{len(doc['days'])}", type="tertiary", on_click=_drop_day, args=(n,),
                     help=T("删掉这天", "Remove this day"),
                 )
+        ai.section("try")
         with st.container(horizontal=True):
             st.button(T("够了，回头看看", "That is enough, look back"), on_click=_show, args=("review",), key="to_review")
             st.download_button(T("下载存档", "Save a file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json", on_click="ignore", key="dl_try")
@@ -1051,7 +1058,7 @@ def page_how() -> None:
     st.markdown(
         T(
             f"""
-全部是看得见的算术，这里没有用 AI 猜你的想法。
+结论全部来自看得见的算术，AI 不参与。只有你点了「读一读」，AI 才会读一遍你写的话，从里面挑出一到三样给你。它不知道哪条路领先，也不知道你偏向哪条；每一样都要能在你的原文里找到依据，找不到的会被丢掉。
 
 **得分。** 每条标准的 1 到 5 分按权重平均，再换算成 0 到 100。
 
@@ -1082,7 +1089,7 @@ def page_how() -> None:
 这些分界线是经验值，不是科学常数。
 """,
             f"""
-It is all visible arithmetic. No AI here guesses what you think.
+The conclusion is all visible arithmetic, with no AI involved. Only if you press “Read it” does an AI read what you wrote and pick out one to three things for you. It is not told which path leads or which you lean towards, and anything it cannot tie to your own words is thrown away.
 
 **Score.** Your 1 to 5 marks are averaged by weight and rescaled to 0 to 100.
 

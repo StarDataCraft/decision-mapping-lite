@@ -71,6 +71,7 @@ def blank(lang: str = "zh") -> dict:
         "today": "",  # an ordinary day now
         "people": "",  # who would live with the outcome
         "good_time": "",  # a time when life felt right
+        "added": [],  # small steps the person took over from a reading
         "days": [],  # diary: {"date", "path" (option id or "" for an ordinary day), "feel" 1..5, "note"}
         "baseline_6m": "",
         "baseline_2y": "",
@@ -251,6 +252,8 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         doc["changes_me"] = [x for x in raw["changes_me"] if isinstance(x, str) and (x == NONE or x in ids)]
     doc["gut"] = raw.get("gut") if isinstance(raw.get("gut"), str) and raw.get("gut") in ids else None
 
+    if isinstance(raw.get("added"), list):
+        doc["added"] = [_text(x, 400) for x in raw["added"] if _text(x)][-5:]
     if isinstance(raw.get("days"), list):
         for d in raw["days"][-MAX_DAYS:]:
             if isinstance(d, dict) and _scale(d.get("feel")) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get("date"))):
