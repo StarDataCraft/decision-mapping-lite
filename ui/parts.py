@@ -355,6 +355,7 @@ def timeline(steps: list[tuple]) -> None:
 def scroll_top(token: int) -> None:
     """After a step change, start the new step at its top (phones would otherwise stay at the bottom)."""
     st.html(
-        f"<script>/*{token}*/(document.querySelector('[data-testid=\"stMain\"]')||document.scrollingElement).scrollTo(0,0)</script>",
+        # remembered on the page, because this element can be drawn again and would run again
+        f"<script>if(window.dmNav!=={token}){{window.dmNav={token};(document.querySelector('[data-testid=\"stMain\"]')||document.scrollingElement).scrollTo(0,0)}}</script>",
         unsafe_allow_javascript=True,
     )
