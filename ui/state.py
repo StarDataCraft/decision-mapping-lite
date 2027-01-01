@@ -35,6 +35,7 @@ def load(doc: dict, step: int = 1, example: str | None = None) -> None:
     ss.doc = doc
     ss.untouched = clone(doc)
     ss.example = example
+    ss.coin = None
     ss.gen = ss.get("gen", 0) + 1  # new keys, so no widget keeps a value from the old document
     go(step)
 
@@ -83,5 +84,7 @@ def bind(widget: Callable, label: str, *path: str, **kw: Any) -> Any:
             value = None
         elif isinstance(value, list):
             value = [v for v in value if v in options]
+        if value is None and kw.get("selection_mode") == "multi":
+            value = []
         ss[key] = value
     return widget(label, key=key, on_change=_save, args=(path, key), **kw)

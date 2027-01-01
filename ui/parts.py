@@ -8,7 +8,7 @@ import altair as alt
 import streamlit as st
 
 from core.analysis import Result
-from core.model import score
+from core.model import mark
 from core.report import pct
 from ui.state import T
 
@@ -32,8 +32,8 @@ CSS = f"""<style>
 [data-testid="stHeader"]{{background:transparent}}
 h1,h2,h3{{letter-spacing:0!important}}
 [data-testid="stHeading"] h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.35rem;line-height:1.45;padding:1rem 0 .25rem}}
-.st-key-step_pick button{{min-width:0;flex:1 1 0;padding-left:.15rem;padding-right:.15rem;white-space:nowrap}}
-.st-key-step_pick [role=radiogroup]{{flex-wrap:nowrap}}
+.st-key-step_pick button,.st-key-test_pick button{{min-width:0;flex:1 1 0;padding-left:.15rem;padding-right:.15rem;white-space:nowrap}}
+.st-key-step_pick [role=radiogroup],.st-key-test_pick [role=radiogroup]{{flex-wrap:nowrap}}
 .dm-band{{position:relative;overflow:hidden;background:{SHALLOW};border-radius:.3rem;padding:1.6rem 1.4rem 1.5rem;margin-bottom:.25rem}}
 .dm-band:not(.dm-small){{background:{SHALLOW} url("data:image/svg+xml,{_CONTOURS}") right -2rem center/cover no-repeat}}
 .dm-name{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;color:{INK};font-size:1.9rem;line-height:1.3;margin:0}}
@@ -58,9 +58,19 @@ h1,h2,h3{{letter-spacing:0!important}}
 .dm-steps{{list-style:none;margin:0!important;padding:0!important}}
 .dm-steps li{{display:grid;grid-template-columns:5.2rem 1fr;gap:.5rem;padding:.6rem 0;margin:0!important;border-bottom:1px solid #DDE9EE;line-height:1.6}}
 .dm-steps time{{color:{SOFT};font-variant-numeric:tabular-nums}}
+.dm-tests{{list-style:none;margin:0!important;padding:0!important}}
+.dm-tests li{{display:grid;grid-template-columns:4.6rem 1fr;gap:.75rem;padding:.7rem 0;margin:0!important;border-bottom:1px solid #DDE9EE;line-height:1.6;align-items:start}}
+.dm-tag2{{font-size:.82rem;text-align:center;border-radius:.2rem;padding:.1rem 0;border:1px solid {LINE};color:{SOFT};background:#fff;margin-top:.1rem}}
+.dm-tag2.ok{{background:{WATER};color:{INK};border-color:{WATER}}}.dm-tag2.no{{background:{LEAD};color:#fff;border-color:{LEAD}}}
+.dm-route{{display:flex;align-items:stretch;margin:.5rem 0 .75rem}}
+.dm-stop{{flex:1 1 0;min-width:0}}.dm-stop b{{display:flex;align-items:center;height:2rem;font-weight:600}}
+.dm-stop b:after{{content:'';flex:1;border-top:2px dashed {OTHER};margin:0 .5rem 0 .6rem}}.dm-stop:last-child b:after{{display:none}}
+.dm-stop:last-child{{flex:0 1 42%}}.dm-stop .dm-dot{{width:1.9rem;height:1.9rem;font-size:.95rem;margin:0}}
+.dm-stop small{{display:block;color:{SOFT};font-size:.85rem;margin-top:.2rem}}.dm-stop span.n{{display:block;line-height:1.45;padding-right:.6rem}}
 .dm-list{{margin:0!important;padding-left:1.15rem!important}}.dm-list li{{line-height:1.75;margin:.35rem 0}}
+.dm-verdict:lang(en){{font-family:Georgia,'Noto Serif','Times New Roman',serif}}
 @media (max-width:640px){{
- .st-key-step_pick button,.st-key-step_pick button p{{font-size:.84rem}}
+ .st-key-step_pick button,.st-key-step_pick button p,.st-key-test_pick button,.st-key-test_pick button p{{font-size:.84rem}}
  .dm-tag{{max-width:15.5rem}}.dm-band:not(.dm-small){{background-position:right -6.5rem center}}
  .stMainBlockContainer{{padding-left:1rem;padding-right:1rem}}
  .dm-name{{font-size:1.6rem}}.dm-verdict{{font-size:1.45rem}}.dm-bar{{min-width:5.2rem}}
@@ -81,7 +91,9 @@ def band(small: bool) -> None:
 
 
 def color(r: Result, oid: str) -> str:
-    return LEAD if r.lead and r.lead.id == oid else OTHER
+    """One highlight per page: the path the verdict tells you to take."""
+    hot = r.target if r.verdict == "route" else r.lead
+    return LEAD if hot and hot.id == oid else OTHER
 
 
 def decision_map(r: Result) -> None:
@@ -195,11 +207,47 @@ def score_table(doc: dict, r: Result) -> None:
     for c in sorted(doc["criteria"], key=lambda c: -c["weight"]):
         cells = ""
         for x in r.rows:
-            s = score(doc, x.id, c["id"])
-            cells += f"<td style='background:{_HEAT[s]};color:{'#fff' if s == 5 else INK}'>{s}</td>"
+            s = mark(doc, x.id, c["id"])
+            shade = int(s + 0.5)
+            cells += f"<td style='background:{_HEAT[shade]};color:{'#fff' if shade == 5 else INK}'>{s:g}</td>"
         body += f"<tr><td>{escape(c['name'])} ×{c['weight']}</td>{cells}</tr>"
     body += f"<tr><td>{T('风险（满 25）', 'Risk (max 25)')}</td>" + "".join(f"<td>{x.risk}</td>" for x in r.rows) + "</tr>"
     st.html(f"<div class='dm-scroll'><table class='dm-heat'><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def test_list(items: list[tuple]) -> None:
+    tag = {True: ("ok", T("没变", "Held")), False: ("no", T("会变", "Changes")), None: ("", T("还没做", "Not done"))}
+    rows = "".join(
+        f"<li><span class='dm-tag2 {tag[held][0]}'>{tag[held][1]}</span><span><strong>{escape(name)}</strong><br>{escape(text)}</span></li>"
+        for _, name, held, text in items
+    )
+    st.html(f"<ul class='dm-tests'>{rows}</ul>")
+
+
+def route_strip(r: Result) -> None:
+    """The recommended order, drawn as a course: start here, and where to go if it does not fit."""
+    t = r.route
+
+    def stop(x, c, note):
+        return f"<div class='dm-stop'><b><span class='dm-dot' style='background:{c}'>{x.number}</span></b><span class='n'>{escape(x.name)}</span><small>{note}</small></div>"
+
+    html = stop(t.first, LEAD, T("先走", "Start here"))
+    if t.then:
+        html += stop(t.then, OTHER, T("不合适就转去", "If it does not fit"))
+    st.html(f"<div class='dm-route'>{html}</div>")
+
+
+def number_table(head: list[str], rows: list[tuple]) -> None:
+    """Rows of (Row, cells, highlight)."""
+    th = "".join(f"<th>{escape(h)}</th>" for h in head)
+    body = ""
+    for x, cells, hot in rows:
+        td = "".join(f"<td class='dm-num'>{escape(c)}</td>" for c in cells)
+        body += (
+            f"<tr><td><div class='dm-path'><span class='dm-dot' style='background:{LEAD if hot else OTHER}'>{x.number}</span>"
+            f"<span>{escape(x.name)}</span></div></td>{td}</tr>"
+        )
+    st.html(f"<table class='dm-rows'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>")
 
 
 def bullet_list(items: list[str]) -> None:

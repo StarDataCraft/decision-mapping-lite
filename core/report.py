@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import html
+import random
 import re
 from datetime import date, timedelta
 
 from core import playbook
-from core.analysis import HIGH_RISK, Result, best_lever, signal_gaps, triggers
-from core.model import limits, lines, named_options, score
+from core.analysis import ENOUGH, HIGH_RISK, WORTH_IT, Result, best_lever, signal_gaps, triggers
+from core.model import limits, lines, mark, named_options
 
 
 def _i(lang: str) -> int:
@@ -54,6 +55,18 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
         )[i]
     )
     v = r.verdict
+    if v == "route":
+        f, then = r.route.first, r.route.then or a
+        gain = r.route.values[f.id] - r.route.values[a.id]
+        cost = (
+            (f"代价是这些路会关上：{'、'.join(x.name for x in r.route.closes)}。", f" The price is that this closes: {', '.join(x.name for x in r.route.closes)}.")
+            if r.route.closes
+            else ("它也不会关上别的路。", " It closes none of the others.")
+        )[i]
+        return (f"先走「{f.name}」，「{then.name}」留作后手", f"Start with “{f.name}” and keep “{then.name}” in reserve")[i], (
+            f"单看分数，「{a.name}」更高（{a.score:.0f} 比 {f.score:.0f}）。但路可以有先有后：先试「{f.name}」，不合适再转走，期望反而多 {gain:.0f} 分。",
+            f"On score alone “{a.name}” is ahead ({a.score:.0f} to {f.score:.0f}). But paths can come in sequence. Trying “{f.name}” first and moving on if it does not fit is worth {gain:.0f} points more.",
+        )[i] + cost
     if v == "steady":
         return ("先稳住，再做决定", "Steady yourself first, then decide")[i], (
             f"目前领先的是「{a.name}」，但{why}，而你说最近睡眠或情绪不稳。这种时候不适合做难回头的决定。先用一周把状态稳下来，再回来看这张图，分数很可能会变。",
@@ -85,8 +98,8 @@ def verdict(doc: dict, r: Result, lang: str) -> tuple[str, str]:
             f"“{a.name}” and “{b.name}” are close, both easy to undo, and neither carries much risk. Choosing wrong costs less than staying stuck.",
         )[i]
     return (f"「{a.name}」和「{b.name}」还分不出高下", f"“{a.name}” and “{b.name}” are too close to call")[i], (
-        f"「{a.name}」分数略高，但把权重和打分晃动之后，只有 {pct(a.win)} 的次数排第一。再想不会让它变清楚，去查证才会。",
-        f"“{a.name}” scores a little higher, but comes first only {pct(a.win)} of the time once weights and scores are shaken. More thinking will not settle it. Finding out will.",
+        f"「{a.name}」分数略高，但把权重和打分晃动之后，只有 {pct(a.win)} 的次数排第一。再想不会让它变清楚，小规模试一试才会。",
+        f"“{a.name}” scores a little higher, but comes first only {pct(a.win)} of the time once weights and scores are shaken. More thinking will not settle it. A small trial will.",
     )[i]
 
 
@@ -113,7 +126,7 @@ def notes(doc: dict, r: Result, lang: str) -> list[str]:
                     f"Your gut picked “{gut.name}” and the numbers point to “{a.name}”. Do not rush to change scores. Usually something you care about is not on the list yet, or a weight says what you think you should want.",
                 )[i]
             )
-    if a and b and r.target is b:
+    if a and b and a.status_quo and r.target is b:
         out.append(
             (
                 f"「{a.name}」不用试，你已经知道它是什么样。所以接下来试的是「{b.name}」。",
@@ -136,13 +149,6 @@ def notes(doc: dict, r: Result, lang: str) -> list[str]:
                     f"Changing any single weight would not let “{b.name}” catch up.",
                 )[i]
             )
-        if r.check and r.verdict not in ("go", "stay"):
-            out.append(
-                (
-                    f"最值得先查清楚的一格：「{r.check[0]}」在「{r.check[1]}」上的打分。它权重高，又不够确定。",
-                    f"The one score most worth checking first: “{r.check[0]}” on “{r.check[1]}”. It weighs a lot and is not certain.",
-                )[i]
-            )
     for worse, better in r.dominated[:2]:
         out.append(
             (
@@ -158,6 +164,160 @@ def notes(doc: dict, r: Result, lang: str) -> list[str]:
             )[i]
         )
     return out
+
+
+STRESS = {
+    "route": ("先后顺序", "Sequence"),
+    "futures": ("不同的未来", "Futures"),
+    "selves": ("十年后的你", "In ten years"),
+    "again": ("再打一遍分", "Second score"),
+}
+
+
+def stress(doc: dict, r: Result, lang: str) -> list[tuple[str, str, bool | None, str]]:
+    """(key, name, did the conclusion hold, what was found) for each test. None means not done yet."""
+    i = _i(lang)
+    lead = r.lead.name
+    out = []
+
+    def add(key, test, held, moved, todo):
+        text = todo if test is None else held if test.holds else moved
+        out.append((key, STRESS[key][i], None if test is None else test.holds, text))
+
+    t = r.route
+    add(
+        "route", t,
+        t and (f"算上退路，第一步还是「{lead}」。", f"Counting the ways out, the first step is still “{lead}”.")[i],
+        t and (f"算上退路，第一步该走的是「{t.first.name}」。", f"Counting the ways out, the first step should be “{t.first.name}”.")[i],
+        ("现在假设只能选一条。其实路可以有先有后。", "So far only one path can be chosen. In truth they can come in sequence.")[i],
+    )
+    t = r.futures
+    gap = t and t.regret[r.lead.id]
+    add(
+        "futures", t,
+        t and (
+            ("三种未来里，它都不输给别的路径。", "In all three futures no other path beats it.")[i]
+            if gap == 0
+            else (f"三种未来里，它最坏也只比最好的路径差 {gap:g} 分（满分 5）。没有别的路更稳。", f"Across three futures it is at worst {gap:g} behind the best path (out of 5). Nothing else is steadier.")[i]
+        ),
+        t and (
+            f"如果遇到「{t.where[r.lead.id]}」，「{lead}」会比最好的路径差 {gap:g} 分（满分 5）。更稳的是「{t.best.name}」，最坏只差 {t.regret[t.best.id]:g} 分。",
+            f"In “{t.where[r.lead.id]}”, “{lead}” falls {gap:g} behind the best path (out of 5). “{t.best.name}” is steadier, at worst {t.regret[t.best.id]:g} behind.",
+        )[i],
+        ("现在假设未来只有一种。换几种未来，它还站得住吗？", "So far there is only one future. Does it stand up in others?")[i],
+    )
+    t = r.selves
+    both = t and t.shared.name
+    add(
+        "selves", t,
+        t and ("用十年后你的标准来看，领先的还是它。", "By the standards of you in ten years, it still leads.")[i],
+        t and (
+            f"用十年后你的标准来看，领先的是「{t.later.name}」。"
+            + ("两个你都最能接受的也是它。" if both == t.later.name else f"两个你都最能接受的是「{both}」。"),
+            f"By the standards of you in ten years, “{t.later.name}” leads. "
+            + ("It is also the one both of you can best live with." if both == t.later.name else f"The one both of you can best live with is “{both}”."),
+        )[i],
+        ("现在假设你在意的东西不会变。十年后的你会同意吗？", "So far what you care about never changes. Would you in ten years agree?")[i],
+    )
+    t = r.again
+    drift = t and (f"两遍打分一般相差 {t.drift:.1f} 分。", f"The two rounds typically differ by {t.drift:.1f}. ")[i]
+    add(
+        "again", t,
+        t and drift + ("取平均以后，领先的没有变。", "Averaged, the leader is the same.")[i],
+        t and drift + (f"第一遍领先的是「{t.first_lead}」，取平均以后是「{lead}」。", f"“{t.first_lead}” led the first round; averaged, it is “{lead}”.")[i],
+        ("现在假设你的打分是准的。隔一天再打，会一样吗？", "So far your scores are taken as accurate. Would they be the same tomorrow?")[i],
+    )
+    return out
+
+
+def stress_summary(doc: dict, r: Result, lang: str) -> str:
+    i = _i(lang)
+    done = [t for t in r.tests if t]
+    held = sum(t.holds for t in done)
+    if not done:
+        return ("这个结论还没做过压力测试。", "This conclusion has not been stress-tested yet.")[i]
+    if held == len(done):
+        return (f"做过 {len(done)} 项压力测试，结论都没有变。", f"Stress-tested {len(done)} way{'s' if len(done) > 1 else ''}, and the conclusion held each time.")[i]
+    return (
+        f"做过 {len(done)} 项压力测试，其中 {len(done) - held} 项会改变结论。",
+        f"Stress-tested {len(done)} way{'s' if len(done) > 1 else ''}. {len(done) - held} would change the conclusion.",
+    )[i]
+
+
+def worth_thinking(r: Result, lang: str) -> tuple[str, str] | None:
+    """Is it still worth thinking or checking? An answer, and the reason for it."""
+    i = _i(lang)
+    if r.second is None or r.verdict in ("weak", "blocked", "steady"):
+        return None
+    x = f"{r.evpi:.1f}"
+    why = (
+        f"就算把所有拿不准的都查清楚，平均也只能让你的选择好 {x} 分（满分 100）。",
+        f"Even if every doubt were cleared up, your choice would on average improve by only {x} points out of 100. ",
+    )[i]
+    cell = (
+        (f"先查这一格：「{r.check[0]}」在「{r.check[1]}」上到底怎么样。", f"Check this first: how “{r.check[0]}” really does on “{r.check[1]}”.")[i]
+        if r.check
+        else ""
+    )
+    if r.evpi < ENOUGH:
+        return ("不值得了", "No, you have thought enough")[i], why + ("剩下的问题，走起来才知道。", "What is left you will only learn by moving.")[i]
+    why = (
+        f"把拿不准的都查清楚，平均能让你的选择好 {x} 分（满分 100）。",
+        f"Clearing up every doubt would on average improve your choice by {x} points out of 100. ",
+    )[i]
+    if r.evpi < WORTH_IT:
+        return ("值得花几个小时，别花几个星期", "Worth a few hours, not a few weeks")[i], why + cell
+    return ("值得认真查一查", "Yes, it is worth finding out more")[i], why + cell
+
+
+def brief(doc: dict, lang: str) -> str:
+    """A prompt for any AI that leaves out scores, gut feeling and leader, so there is nothing to agree with."""
+    i = _i(lang)
+
+    def p(zh, en):
+        return (zh, en)[i]
+
+    opts = named_options(doc)
+    # Shuffled but stable, so the order does not hint at a favourite.
+    random.Random("".join(sorted(o["id"] for o in opts))).shuffle(opts)
+    out = [
+        p("我在做一个决定。请你当挑错的人，不要当顾问。", "I am making a decision. Act as a critic, not an adviser."),
+        "",
+        p("规则：", "Rules:"),
+        p("- 不要推荐任何一条路径，也不要猜我偏向哪条。我故意没有告诉你。", "- Do not recommend a path or guess which one I favour. I left that out on purpose."),
+        p("- 不要安慰我，也不要夸这些想法。", "- Do not reassure me or praise these ideas."),
+        p("- 不知道的就说不知道。给数字时写明来源，没有来源就不要给。", "- Say so when you do not know. Give a source for every number, or leave the number out."),
+        "",
+        p("决定：", "Decision: ") + (doc["decision"].strip() or p("（见下面的路径）", "(see the paths below)")),
+        "",
+        p("路径（顺序随机）：", "Paths (in random order):"),
+    ]
+    for n, o in enumerate(opts):
+        out.append(f"{chr(65 + n)}. {o['name'].strip()}")
+        for k, label in (("best", p("顺利的话", "If it goes well")), ("worst", p("最坏的话", "If it goes badly"))):
+            if o[k].strip():
+                out.append(f"   {label}{p('：', ': ')}{p('；', '; ').join(lines(o[k]))}")
+    out += ["", p("我在意的（顺序随机）：", "What I care about (in random order): ") + p("、", ", ").join(sorted(c["name"] for c in doc["criteria"]))]
+    if limits(doc):
+        out.append(p("不能碰的底线：", "Limits I will not cross: ") + p("；", "; ").join(limits(doc)))
+    out += [
+        "",
+        p("请依次回答：", "Answer in this order:"),
+        p("1. 还有哪一条我没写出来的路径？最多两条。", "1. Which path have I not listed? Two at most."),
+        p("2. 对每条路径，各写一个最有力的反对理由，力度要一样。", "2. For each path, give the single strongest argument against it, with equal force."),
+        p("3. 走过每条路的人，后来通常怎么样？有可靠数据就引用，没有就说没有。", "3. How do people who took each path usually fare? Cite reliable data, or say there is none."),
+        p("4. 我的描述里，哪一句最像愿望而不是事实？", "4. Which sentence in my description sounds most like a wish rather than a fact?"),
+        p("5. 给我三个问题，让我去问真正走过这条路的人。", "5. Give me three questions to put to someone who has really taken these paths."),
+    ]
+    return "\n".join(out)
+
+
+def calibration(reviews: list[dict]) -> tuple[int, float, float] | None:
+    """(number of forecasts, average chance given, share that came true), from past reviews."""
+    got = [(int(x["chance"]), x["hit"] == "1") for x in reviews if str(x.get("chance", "")).isdigit() and x.get("hit") in ("0", "1")]
+    if not got:
+        return None
+    return len(got), sum(c for c, _ in got) / len(got), sum(h for _, h in got) / len(got) * 100
 
 
 def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tuple[date, str]]:
@@ -206,7 +366,7 @@ def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tup
             else (f"为「{o['name']}」选一个 5 小时以内能做完的小动作，开始做", f"Pick one action for “{o['name']}” that takes under 5 hours, and start")[i],
         ),
     ]
-    if r.check and r.verdict in ("test", "evidence") and n > 3:
+    if r.check and r.evpi >= ENOUGH and r.verdict in ("test", "evidence", "route") and n > 3:
         steps.append(
             (
                 on(round(n / 2)),
@@ -216,6 +376,10 @@ def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tup
                 )[i],
             )
         )
+    if r.verdict == "route" and r.route.then:
+        then = r.route.then.name
+        steps.append((on(n), (f"对照信号：继续走「{o['name']}」，还是转去「{then}」", f"Hold it against your signals: stay with “{o['name']}” or move to “{then}”")[i]))
+        return steps
     steps.append((on(n), ("对照信号，三选一：加码、调整、停下", "Hold it against your signals and pick one: commit, adjust or stop")[i]))
     return steps
 
@@ -260,8 +424,8 @@ def blocks(doc: dict, r: Result, lang: str, today: date | None = None) -> list[t
     out += [("h2", p("接下来做什么", "What to do next")), ("ul", [f"{d.isoformat()}  {t}" for d, t in plan(doc, r, lang, today)])]
 
     signals = []
-    for row in (r.lead, r.second):
-        o = next((x for x in doc["options"] if row and x["id"] == row.id), None)
+    for row in dict.fromkeys(x.id for x in (r.target, r.lead, r.second) if x):
+        o = next((x for x in doc["options"] if x["id"] == row), None)
         if o and (o["commit"].strip() or o["stop"].strip()):
             signals.append([o["name"], o["commit"].strip() or "–", o["stop"].strip() or "–"])
     if signals:
@@ -270,13 +434,23 @@ def blocks(doc: dict, r: Result, lang: str, today: date | None = None) -> list[t
             ("table", [p("路径", "Path"), p("继续", "Continue if"), p("停下", "Stop if")], signals),
         ]
 
+    more = worth_thinking(r, lang)
+    if more:
+        out += [("h2", p("还值得再想吗？", "Is it worth thinking more?")), ("p", f"{more[0]}{p('。', '. ')}{more[1]}")]
+    if r.lead and any(r.tests):
+        out += [
+            ("h2", p("压力测试", "Stress tests")),
+            ("p", stress_summary(doc, r, lang)),
+            ("ul", [f"{name}{p('：', ': ')}{text}" for _, name, held, text in stress(doc, r, lang) if held is not None]),
+        ]
+
     opts = named_options(doc)
     out += [
         ("h2", p("得分", "Scores")),
         (
             "table",
             [p("标准（权重）", "Criterion (weight)"), *[o["name"] for o in opts]],
-            [[f"{c['name']} ({c['weight']})", *[str(score(doc, o["id"], c["id"])) for o in opts]] for c in doc["criteria"]]
+            [[f"{c['name']} ({c['weight']})", *[format(mark(doc, o["id"], c["id"]), "g") for o in opts]] for c in doc["criteria"]]
             + [[p("总分（0–100）", "Total (0–100)"), *[f"{x.score:.0f}" for x in r.rows]]]
             + [[p("晃动后排第一的比例", "Share of runs in first place"), *[pct(x.win) for x in r.rows]]]
             + [[p("回头的难易（1 很难，5 很容易）", "Ease of undoing (1 hard, 5 easy)"), *[str(x.reversibility) for x in r.rows]]]
@@ -433,6 +607,6 @@ def to_ics(steps: list[tuple[date, str]], decision: str) -> str:
 
 
 __all__ = [
-    "blocks", "notes", "pct", "plan", "review_line", "signal_gaps", "suggest_signals",
-    "target", "to_html", "to_ics", "to_markdown", "verdict",
+    "blocks", "brief", "calibration", "notes", "pct", "plan", "review_line", "signal_gaps", "stress", "stress_summary", "suggest_signals",
+    "target", "to_html", "to_ics", "to_markdown", "verdict", "worth_thinking",
 ]

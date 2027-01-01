@@ -5,8 +5,8 @@ import pytest
 
 from core import examples, playbook
 from core.analysis import analyze, missing, signal_gaps, triggers
-from core.model import blank, new_criterion, new_option, normalize
-from core.report import blocks, notes, plan, to_html, to_ics, to_markdown, verdict
+from core.model import NONE, blank, mark, new_criterion, new_option, normalize
+from core.report import blocks, brief, calibration, notes, plan, stress, to_html, to_ics, to_markdown, verdict, worth_thinking
 
 
 def make(marks, weights=(3, 3), **per_option):
@@ -36,6 +36,18 @@ CASES["steady"] = make([[5, 5], [2, 2]], reversibility=[1, 5])
 CASES["steady"]["emotion"] = "intense"
 CASES["blocked"] = make([[5, 5], [2, 2]], breaks=[["底线"], ["底线"]])
 CASES["blocked"]["limits"] = "底线"
+
+
+def route_case(**per_option):
+    """路0 scores higher but closes the other door; 路1 is a guess with a way back to 路0."""
+    doc = make([[4, 4], [4, 4]], weights=(3, 1), **{"confidence": ["firsthand", "guess"], **per_option})
+    a, b = (o["id"] for o in doc["options"])
+    doc["scores"][b][doc["criteria"][1]["id"]] = 3
+    doc["keeps"] = {a: [NONE], b: [a]}
+    return doc
+
+
+CASES["route"] = route_case()
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -173,3 +185,103 @@ def test_gut_note_changes_with_the_choice():
     r = analyze(doc)
     doc["gut"] = r.lead.id
     assert "指向同一条" in notes(doc, r, "zh")[0]
+
+
+def test_an_uncertain_path_with_a_way_back_goes_first():
+    r = analyze(route_case())
+    assert r.lead.name == "路0" and r.route.first.name == r.target.name == "路1" and r.route.then.name == "路0"
+    for row in r.rows:  # a way out can add value but never take it away
+        assert r.route.values[row.id] >= row.score - 1e-6
+
+
+def test_certainty_or_danger_removes_the_reason_to_go_first():
+    assert analyze(route_case(confidence=["firsthand", "firsthand"])).route.holds
+    assert analyze(route_case(severity=[1, 5], likelihood=[1, 5])).verdict != "route"
+
+
+def test_route_ignores_blocked_paths():
+    doc = route_case(breaks=[["x"], []])
+    doc["limits"] = "x"
+    r = analyze(doc)
+    assert r.route.then is None and r.route.first.name == "路1"
+
+
+def test_futures_use_the_smallest_worst_regret():
+    doc = make([[5, 5], [4, 4]])
+    a, b = (o["id"] for o in doc["options"])
+    f = [x["id"] for x in doc["futures"]]
+    doc["outcomes"] = {f[0]: {a: 5, b: 4}, f[1]: {a: 4, b: 4}, f[2]: {a: 1, b: 4}}
+    t = analyze(doc).futures
+    assert not t.holds and t.best.name == "路1" and t.regret == {a: 3, b: 1}
+    assert t.where[a] == doc["futures"][2]["name"]
+    doc["outcomes"][f[2]] = {a: 3}  # one gap left: the test must not count
+    assert analyze(doc).futures is None
+
+
+def test_ten_years_on_can_disagree():
+    doc = make([[5, 1], [1, 4]], weights=(5, 1))
+    c = [x["id"] for x in doc["criteria"]]
+    doc["weights_later"] = {c[0]: 1, c[1]: 5}
+    t = analyze(doc).selves
+    assert not t.holds and t.later.name == "路1"
+    doc["weights_later"] = {c[0]: 5, c[1]: 1}
+    assert analyze(doc).selves.holds
+
+
+def test_second_round_is_averaged_and_measures_drift():
+    doc = make([[5, 4], [4, 4]])
+    a, b = (o["id"] for o in doc["options"])
+    c = [x["id"] for x in doc["criteria"]]
+    before = analyze(doc)
+    doc["scores_again"] = {a: {c[0]: 2, c[1]: 3}, b: {c[0]: 4}}
+    assert analyze(doc).rows[0].score == before.rows[0].score  # unfinished rounds change nothing
+    doc["scores_again"][b][c[1]] = 5
+    r = analyze(doc)
+    assert mark(doc, a, c[0]) == 3.5 and not r.again.holds
+    assert r.again.first_lead == "路0" and r.lead.name == "路1"
+    assert r.again.widest == ("路0", "c0", 5, 2)
+    assert r.rows[0].high - r.rows[0].low > before.rows[0].high - before.rows[0].low
+
+
+def test_value_of_more_thinking():
+    clear, close = analyze(make([[5, 5], [1, 1]])), analyze(make([[4, 3], [3, 4]], confidence=["guess", "guess"]))
+    assert clear.evpi < 0.1 and clear.check is None
+    assert close.evpi > 4 and close.check
+    assert worth_thinking(clear, "zh") and worth_thinking(close, "en")
+
+
+def test_brief_gives_the_ai_nothing_to_agree_with():
+    doc = examples.load("phd", "zh")
+    text = brief(doc, "zh")
+    assert all(o["name"] in text for o in doc["options"])
+    doc["gut"] = doc["options"][1]["id"]
+    doc["scores"] = {}
+    for c in doc["criteria"]:
+        c["weight"] = 1
+    assert brief(doc, "zh") == text  # no trace of gut feeling, scores or weights
+
+
+def test_calibration():
+    assert calibration([{"chance": "", "hit": "1"}, {"decision": "stop"}]) is None
+    assert calibration([{"chance": "90", "hit": "1"}, {"chance": "70", "hit": "0"}]) == (2, 80, 50)
+
+
+def test_damaged_stress_data_is_dropped():
+    doc = examples.load("phd", "zh")
+    raw = json.loads(json.dumps(doc))
+    raw.update(keeps={"zz": ["a"], doc["options"][0]["id"]: "x"}, futures=[1, 2], outcomes=[], weights_later={"q": 3}, changes_me=[{}], scores_again=5)
+    raw["options"][0]["chance"] = 55
+    clean = normalize(raw)
+    assert clean["keeps"] == {} and clean["changes_me"] == [] and len(clean["futures"]) == 3
+    assert clean["options"][0]["chance"] is None
+    r = analyze(clean)
+    assert r.tests == [None] * 4
+    assert [x[2] for x in stress(clean, r, "zh")] == [None] * 4
+
+
+def test_version_three_files_still_open():
+    raw = json.loads(json.dumps(examples.load("startup", "zh")))
+    for k in ("keeps", "futures", "outcomes", "weights_later", "changes_me", "scores_again"):
+        del raw[k]
+    raw["version"] = 3
+    assert analyze(normalize(raw)).verdict == "go"
