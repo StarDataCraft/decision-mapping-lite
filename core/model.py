@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
-VERSION = 4
+VERSION = 5
 MAX_OPTIONS = 6
 MAX_CRITERIA = 8
 
@@ -16,6 +16,9 @@ EMOTION = ("calm", "mixed", "intense")
 DEADLINE = ("none", "month", "week")
 REGRET = ("not_trying", "failing", "same")
 CHANCES = (10, 30, 50, 70, 90)
+OUTSIDE = (1, 3, 5, 7, 9)
+PICKS = ("identity", "others", "friend")
+REVERSAL = ("back", "stay")
 NONE = "none"  # an explicit "none of these", so that it differs from "not answered"
 
 
@@ -39,6 +42,7 @@ def new_option(name: str = "", **extra: Any) -> dict:
         "commit": "",
         "stop": "",
         "chance": None,  # how likely the person thinks the signal to continue is, in percent
+        "outside": None,  # of ten people in a similar spot, how many were glad they took this path
     }
     base.update(extra)
     return base
@@ -87,6 +91,12 @@ def blank(lang: str = "zh") -> dict:
         "weights_later": {},  # {criterion id: 1..5}, as the person ten years on would set them
         "changes_me": [],  # option ids that may change what the person cares about
         "scores_again": {},  # a second, blind round of scores
+        # For the panel of schools.
+        "picks": {},  # {"identity" | "others" | "friend": option id}
+        "trust": [],  # camps whose votes count twice
+        "sunk": None,  # option id kept mainly for what has gone into it, or NONE
+        "reversal": None,  # already living the alternative: would they switch back to how things are?
+        "premortem": "",
     }
 
 
@@ -170,7 +180,7 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         raise ValueError("not a decision file")
 
     doc = blank(lang)
-    for k in ("decision", "baseline_6m", "baseline_2y", "stabilizer", "limits", "identity"):
+    for k in ("decision", "baseline_6m", "baseline_2y", "stabilizer", "limits", "identity", "premortem"):
         doc[k] = _text(raw.get(k))
     doc["sleep"] = _choice(raw.get("sleep"), SLEEP, "ok")
     doc["emotion"] = _choice(raw.get("emotion"), EMOTION, "mixed")
@@ -189,6 +199,7 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         for k in ("reversibility", "severity", "likelihood"):
             item[k] = _scale(o.get(k))
         item["confidence"] = _choice(o.get("confidence"), CONFIDENCE, "some")
+        item["outside"] = o.get("outside") if _scale_in(o.get("outside"), OUTSIDE) else None
         item["chance"] = o.get("chance") if _scale_in(o.get("chance"), CHANCES) else None
         breaks = o.get("breaks")
         item["breaks"] = [b for b in breaks if isinstance(b, str)] if isinstance(breaks, list) else []
@@ -224,6 +235,12 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
     for oid in ids & set(keeps):
         if isinstance(keeps[oid], list):
             doc["keeps"][oid] = [x for x in keeps[oid] if isinstance(x, str) and (x == NONE or x in ids - {oid})]
+    picks = raw.get("picks") if isinstance(raw.get("picks"), dict) else {}
+    doc["picks"] = {k: picks[k] for k in PICKS if isinstance(picks.get(k), str) and picks[k] in ids}
+    doc["sunk"] = raw.get("sunk") if isinstance(raw.get("sunk"), str) and raw.get("sunk") in ids | {NONE} else None
+    doc["reversal"] = _choice(raw.get("reversal"), REVERSAL, None)
+    if isinstance(raw.get("trust"), list):
+        doc["trust"] = [x for x in raw["trust"] if x in ("reason", "bounded", "safety", "explore", "values")]
     if isinstance(raw.get("changes_me"), list):
         doc["changes_me"] = [x for x in raw["changes_me"] if isinstance(x, str) and (x == NONE or x in ids)]
     doc["gut"] = raw.get("gut") if isinstance(raw.get("gut"), str) and raw.get("gut") in ids else None

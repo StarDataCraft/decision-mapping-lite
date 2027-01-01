@@ -34,7 +34,7 @@ def test_every_page_opens_in_both_languages(script, lang):
             at.session_state["step"] = step
             at.run()
             assert not at.exception
-    for view in ("stress", "review", "how"):
+    for view in ("stress", "panel", "review", "how"):
         at.session_state["view"] = view
         at.run()
         assert not at.exception
@@ -169,3 +169,19 @@ def test_removing_a_path_cleans_the_stress_data():
         at.session_state["step"] = 6
         at.run()
         assert not at.exception
+
+
+def test_panel_opens_answers_and_points_back():
+    at = start()
+    at.session_state["view"] = "panel"
+    at.run()
+    click(at, "panel_fix")
+    at.session_state["step"] = 1
+    at.run()
+    click(at, "ex_startup")
+    click(at, "to_panel")
+    d = doc(at)
+    d["sunk"], d["trust"] = d["options"][0]["id"], ["safety"]
+    at.run()
+    assert not at.exception
+    click(at, "to_how")

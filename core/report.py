@@ -7,7 +7,7 @@ import random
 import re
 from datetime import date, timedelta
 
-from core import playbook
+from core import panel, playbook, schools
 from core.analysis import ENOUGH, HIGH_RISK, WORTH_IT, Result, best_lever, signal_gaps, triggers
 from core.model import limits, lines, mark, named_options
 
@@ -270,6 +270,11 @@ def worth_thinking(r: Result, lang: str) -> tuple[str, str] | None:
     return ("值得认真查一查", "Yes, it is worth finding out more")[i], why + cell
 
 
+def bias_lines(doc: dict, r: Result, council: panel.Panel, lang: str) -> list[tuple[str, str]]:
+    i = _i(lang)
+    return [(schools.BIASES[k][0][i], schools.BIASES[k][1][i].format(**names)) for k, names in panel.biases(doc, r, council)]
+
+
 def brief(doc: dict, lang: str) -> str:
     """A prompt for any AI that leaves out scores, gut feeling and leader, so there is nothing to agree with."""
     i = _i(lang)
@@ -376,6 +381,8 @@ def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tup
                 )[i],
             )
         )
+    if doc["premortem"].strip():
+        steps.insert(2, (on(min(3, n - 1)), (f"做一件事，让它少发生一点：{doc['premortem'].strip()}", f"Do one thing that makes this less likely: {doc['premortem'].strip()}")[i]))
     if r.verdict == "route" and r.route.then:
         then = r.route.then.name
         steps.append((on(n), (f"对照信号：继续走「{o['name']}」，还是转去「{then}」", f"Hold it against your signals: stay with “{o['name']}” or move to “{then}”")[i]))
@@ -443,6 +450,18 @@ def blocks(doc: dict, r: Result, lang: str, today: date | None = None) -> list[t
             ("p", stress_summary(doc, r, lang)),
             ("ul", [f"{name}{p('：', ': ')}{text}" for _, name, held, text in stress(doc, r, lang) if held is not None]),
         ]
+
+    council = panel.consult(doc, r)
+    if council:
+        name = {x.id: x.name for x in r.rows}
+        out += [
+            ("h2", p("流派会诊", "The panel")),
+            ("p", " ".join(x for x in (schools.headline(council, lang), schools.versus(r, council, lang)) if x)),
+            ("table", [p("路径", "Path"), p("票数", "Votes")], [[name[k], str(v)] for k, v in sorted(council.votes.items(), key=lambda x: -x[1])]),
+        ]
+        warn = bias_lines(doc, r, council, lang)
+        if warn:
+            out.append(("ul", [f"{a}{p('：', ': ')}{b}" for a, b in warn]))
 
     opts = named_options(doc)
     out += [
@@ -607,6 +626,6 @@ def to_ics(steps: list[tuple[date, str]], decision: str) -> str:
 
 
 __all__ = [
-    "blocks", "brief", "calibration", "notes", "pct", "plan", "review_line", "signal_gaps", "stress", "stress_summary", "suggest_signals",
+    "bias_lines", "blocks", "brief", "calibration", "notes", "pct", "plan", "review_line", "signal_gaps", "stress", "stress_summary", "suggest_signals",
     "target", "to_html", "to_ics", "to_markdown", "verdict", "worth_thinking",
 ]

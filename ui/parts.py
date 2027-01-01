@@ -9,6 +9,8 @@ import streamlit as st
 
 from core.analysis import Result
 from core.model import mark
+from core import schools
+from core.panel import CAMPS, Panel
 from core.report import pct
 from ui.state import T
 
@@ -67,12 +69,18 @@ h1,h2,h3{{letter-spacing:0!important}}
 .dm-stop b:after{{content:'';flex:1;border-top:2px dashed {OTHER};margin:0 .5rem 0 .6rem}}.dm-stop:last-child b:after{{display:none}}
 .dm-stop:last-child{{flex:0 1 42%}}.dm-stop .dm-dot{{width:1.9rem;height:1.9rem;font-size:.95rem;margin:0}}
 .dm-stop small{{display:block;color:{SOFT};font-size:.85rem;margin-top:.2rem}}.dm-stop span.n{{display:block;line-height:1.45;padding-right:.6rem}}
+.dm-camp{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.1rem;color:{INK};margin:1.1rem 0 .2rem;padding:0}}
+.dm-seats{{list-style:none;margin:0!important;padding:0!important}}
+.dm-seats li{{display:grid;grid-template-columns:1.5rem 1fr;gap:.75rem;padding:.6rem 0;margin:0!important;border-bottom:1px solid #DDE9EE;line-height:1.55;align-items:start}}
+.dm-seats .dm-dot{{margin:.1rem 0 0}}.dm-seats small{{color:{SOFT};font-size:.82rem}}.dm-empty{{background:#fff!important;color:{SOFT};border:1px solid {LINE}}}
 .dm-list{{margin:0!important;padding-left:1.15rem!important}}.dm-list li{{line-height:1.75;margin:.35rem 0}}
 .dm-verdict:lang(en){{font-family:Georgia,'Noto Serif','Times New Roman',serif}}
 @media (max-width:640px){{
  .st-key-step_pick button,.st-key-step_pick button p,.st-key-test_pick button,.st-key-test_pick button p{{font-size:.84rem}}
  .dm-tag{{max-width:15.5rem}}.dm-band:not(.dm-small){{background-position:right -6.5rem center}}
  .stMainBlockContainer{{padding-left:1rem;padding-right:1rem}}
+ .st-key-view_pick button,.st-key-lang_pick button{{padding-left:.5rem;padding-right:.5rem;min-width:0}}
+ .st-key-view_pick button p,.st-key-lang_pick button p{{font-size:.84rem;white-space:nowrap}}
  .dm-name{{font-size:1.6rem}}.dm-verdict{{font-size:1.45rem}}.dm-bar{{min-width:5.2rem}}
 }}
 </style>"""
@@ -248,6 +256,37 @@ def number_table(head: list[str], rows: list[tuple]) -> None:
             f"<span>{escape(x.name)}</span></div></td>{td}</tr>"
         )
     st.html(f"<table class='dm-rows'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>")
+
+
+def vote_table(r: Result, p: Panel) -> None:
+    most = max(p.votes.values()) or 1
+    rows = ""
+    for x in sorted((x for x in r.rows if x.id in p.votes), key=lambda x: (-p.votes[x.id], -x.score)):
+        c = LEAD if x.id == p.winner.id else OTHER
+        n = p.votes[x.id]
+        bar = f"<i style='width:{n / most * 6:.2f}rem;background:{c}'></i>" if n else ""
+        rows += (
+            f"<tr><td><div class='dm-path'><span class='dm-dot' style='background:{c}'>{x.number}</span><span>{escape(x.name)}</span></div></td>"
+            f"<td><div class='dm-bar dm-num'>{bar}{n}</div></td></tr>"
+        )
+    st.html(f"<table class='dm-rows'><thead><tr><th>{T('路径', 'Path')}</th><th>{T('票数', 'Votes')}</th></tr></thead><tbody>{rows}</tbody></table>")
+
+
+def seat_list(r: Result, p: Panel, lang: str) -> None:
+    i = 0 if lang == "zh" else 1
+    html = ""
+    for camp in CAMPS:
+        html += f"<h4 class='dm-camp'>{schools.CAMPS[camp][i]}</h4><ul class='dm-seats'>"
+        for s in (s for s in p.seats if s.camp == camp):
+            name, who, why = schools.seat(s, lang)
+            if s.vote:
+                c = LEAD if s.vote.id == p.winner.id else OTHER
+                dot = f"<span class='dm-dot' style='background:{c}' title='{escape(s.vote.name, quote=True)}'>{s.vote.number}</span>"
+            else:
+                dot = "<span class='dm-dot dm-empty'>–</span>"
+            html += f"<li>{dot}<span><strong>{escape(name)}</strong> <small>{escape(who)}</small><br>{escape(why)}</span></li>"
+        html += "</ul>"
+    st.html(html)
 
 
 def bullet_list(items: list[str]) -> None:
