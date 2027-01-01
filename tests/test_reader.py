@@ -53,6 +53,12 @@ def test_the_example_in_the_rules_is_never_passed_off_as_theirs():
         assert reader.parse(rules[rules.index('{"care": false') :], HOME) == (False, [])
 
 
+def test_a_quote_joined_from_two_places_counts_if_both_are_theirs():
+    assert reader.parse(reply(item(quote="我妈做了鱼……想起昨晚的鱼")), HOME)[1]
+    why = []
+    assert reader.parse(reply(item(quote="我妈做了鱼……我从来没写过")), HOME, why) == (False, []) and why == ["quote"]
+
+
 def test_long_writing_is_cut_to_fit():
     d = examples.load("home", "zh")
     for o in d["options"]:
@@ -158,7 +164,7 @@ def test_nothing_shows_without_a_key(monkeypatch):
     assert not [b for b in at.button if b.key == "read_result"]
 
 
-def test_nothing_is_sent_until_asked_and_second_model_steps_in(groq):
+def test_nothing_is_sent_until_asked_and_second_model_steps_in(groq, capsys):
     calls, answers = groq
     at = start()
     click(at, "ex_home")
@@ -166,9 +172,12 @@ def test_nothing_is_sent_until_asked_and_second_model_steps_in(groq):
     answers += [Fake(429), Fake(200, reply(item(), item("step", text="周五晚上问问对象，搬过去最舍不得什么。")))]
     click(at, "read_result")
     assert [c["json"]["model"] for c in calls] == ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+    assert any("GPT-OSS" in c.value for c in at.caption)
     click(at, "keep_result_1")
     assert doc(at)["added"] == ["周五晚上问问对象，搬过去最舍不得什么。"]
     assert len(calls) == 2  # adding a step does not read again
+    log = capsys.readouterr().out
+    assert "429" in log and "kept 2" in log and "鱼" not in log
 
 
 @pytest.mark.parametrize("answers_,state", [([429, 429], "busy"), ([401, 500], "down")])
