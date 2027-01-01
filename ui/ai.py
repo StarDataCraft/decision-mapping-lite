@@ -61,7 +61,7 @@ def _post(model: str, extra: dict, messages: list[dict], key: str) -> requests.R
         res = requests.post(
             URL,
             headers={"Authorization": f"Bearer {key}"},
-            json={"model": model, "messages": messages, "temperature": 0.6, "max_completion_tokens": 2400, **extra},
+            json={"model": model, "messages": messages, "temperature": 0.4, "max_completion_tokens": 2400, **extra},
             timeout=40,
         )
         if res.status_code != 429:
