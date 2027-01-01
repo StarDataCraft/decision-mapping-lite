@@ -352,3 +352,9 @@ def test_sorting_never_says_which_to_take():
 def test_the_sorting_example_is_well_formed():
     for rules in (reader._SORT_ZH, reader._SORT_EN):
         assert reader.parse_sort(rules[rules.index('{"care": false') :], HOME)[1]["kind"] == "talk"
+
+
+def test_nobody_is_told_to_test_someone():
+    for x in ("今晚说一句「我想吃苹果」，看他怎么反应。", "说你想他陪你，看看他的反应。", "Say you are tired and see how he reacts."):
+        assert reader.parse_sort(sorted_reply(first=x), HOME)[1]["first"] == ""
+    assert reader.parse_sort(sorted_reply(first="今晚写下你想跟他说的一句话。"), HOME)[1]["first"]
