@@ -42,6 +42,17 @@ def test_chinese_quotes_are_tidied_and_english_left_alone():
     assert got[0]["text"] == "「周三那顿饭」和「那条鱼」都在。" and got[1]["text"] == 'What is "near" to you?'
 
 
+def test_does_not_hand_back_what_they_already_plan():
+    for text in ("找个周三，下班后坐车回家吃顿饭；地点：下班后直接坐车回老家，时间约晚上七点左右", "周三下班后坐车回家吃饭"):
+        assert reader.parse(reply(item("step", text=text)), HOME)[1] == []
+    assert reader.parse(reply(item("step", text="周六上午去那个城市，骑车走一遍上班的路。")), HOME)[1]
+
+
+def test_the_example_in_the_rules_is_never_passed_off_as_theirs():
+    for rules in (reader._RULES_ZH, reader._RULES_EN):
+        assert reader.parse(rules[rules.index('{"care": false') :], HOME) == (False, [])
+
+
 def test_long_writing_is_cut_to_fit():
     d = examples.load("home", "zh")
     for o in d["options"]:
@@ -152,11 +163,11 @@ def test_nothing_is_sent_until_asked_and_second_model_steps_in(groq):
     at = start()
     click(at, "ex_home")
     assert calls == []
-    answers += [Fake(429), Fake(200, reply(item(), item("step", text="周三下班坐车回家。")))]
+    answers += [Fake(429), Fake(200, reply(item(), item("step", text="周五晚上问问对象，搬过去最舍不得什么。")))]
     click(at, "read_result")
     assert [c["json"]["model"] for c in calls] == ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
     click(at, "keep_result_1")
-    assert doc(at)["added"] == ["周三下班坐车回家。"]
+    assert doc(at)["added"] == ["周五晚上问问对象，搬过去最舍不得什么。"]
     assert len(calls) == 2  # adding a step does not read again
 
 
