@@ -171,7 +171,7 @@ def _bare(s: str) -> str:
     return re.sub(r"[\W_]+", "", s).lower()
 
 
-def _repeats(text: str, doc: dict) -> bool:
+def _repeats(text: str, quote: str, doc: dict) -> bool:
     """Is this small thing one they already wrote down, perhaps reworded?"""
 
     def pairs(s: str) -> set[str]:
@@ -181,6 +181,8 @@ def _repeats(text: str, doc: dict) -> bool:
     new = pairs(text)
     for o in doc["options"]:
         for line in lines(o["controls"]):
+            if _bare(quote) in _bare(line):  # built on the plan itself
+                return True
             old = pairs(line)
             if old and new and len(old & new) / min(len(old), len(new)) >= 0.7:
                 return True
@@ -236,7 +238,7 @@ def parse(raw: str, doc: dict, dropped: list[str] | None = None) -> tuple[bool, 
         if kind != "words" and _PICKS_FOR_THEM.search(title + " " + body):
             dropped.append("picks")
             continue
-        if kind == "step" and _repeats(body, doc):
+        if kind == "step" and _repeats(body, quote, doc):
             dropped.append("repeat")
             continue
         if any(y["kind"] == kind for y in out):
