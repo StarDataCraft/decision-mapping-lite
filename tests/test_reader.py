@@ -32,6 +32,16 @@ def test_sends_the_life_but_not_the_leaning():
     assert reader.messages(d, "en")[0]["content"].startswith("You are reading")
 
 
+def test_paths_go_by_name_and_imagined_days_are_marked():
+    text = reader.material(HOME, "zh")
+    assert "搬到离家一小时的城市" in text and "路 1" not in text and "他想象的、一年后普通的一天" in text
+
+
+def test_chinese_quotes_are_tidied_and_english_left_alone():
+    _, got = reader.parse(reply(item(text='"周三那顿饭"和“那条鱼”都在。'), item("question", text='What is "near" to you?')), HOME)
+    assert got[0]["text"] == "「周三那顿饭」和「那条鱼」都在。" and got[1]["text"] == 'What is "near" to you?'
+
+
 def test_long_writing_is_cut_to_fit():
     d = examples.load("home", "zh")
     for o in d["options"]:
