@@ -1,7 +1,7 @@
 """Two worked examples. They are fictional and only load when the person asks for one."""
 from __future__ import annotations
 
-from core.model import blank, new_criterion, new_option
+from core.model import NONE, blank, new_criterion, new_option
 
 TITLES = {
     "phd": ("读博还是工作", "PhD or a job"),
@@ -38,7 +38,7 @@ def load(key: str, lang: str) -> dict:
                 (p("长期选择权", "Long-term options"), 5),
                 (p("收入与财务", "Money"), 3),
                 (p("研究兴趣", "Interest in research"), 4),
-                (p("健康与精力", "Health and energy"), 3),
+                (p("健康与精力", "Health and energy"), 4),
             ],
             [
                 dict(
@@ -60,11 +60,14 @@ def load(key: str, lang: str) -> dict:
                     stop=p("投了 40 份没有 1 个面试，就重做简历", "40 applications and not 1 interview means the résumé needs a rewrite"),
                 ),
                 dict(
-                    name=p("先做一年研究助理", "Work as a research assistant for a year"),
+                    name=p("一年研究助理", "A year as a research assistant"),
                     best=p("用一年看清自己适不适合做研究", "A year to find out whether research suits me"),
                     worst=p("收入低，一年后还是没决定", "Low pay, and still undecided a year later"),
                     controls=p("这周给 3 个实验室发邮件问有没有岗位", "Email 3 labs this week to ask about openings"),
-                    reversibility=5, severity=2, likelihood=2, confidence="some", marks=[4, 2, 4, 4],
+                    reversibility=5, severity=2, likelihood=2, confidence="guess", marks=[4, 2, 4, 4],
+                    commit=p("10 天内有 1 个实验室愿意让我先试做一周", "Within 10 days, 1 lab agrees to a one-week trial"),
+                    stop=p("发出 10 封邮件，2 周内没有 1 个回复，就转去投简历", "10 emails and not 1 reply within 2 weeks means I switch to job applications"),
+                    chance=50,
                 ),
             ],
             p("存款不低于 3 个月生活费", "Keep at least 3 months of living costs in savings"),
@@ -111,5 +114,18 @@ def load(key: str, lang: str) -> dict:
             sleep="good", emotion="mixed", deadline="none", regret="not_trying",
         )
         doc["options"][1]["breaks"] = [doc["limits"]]
-    doc["gut"] = doc["options"][0 if key == "phd" else 1]["id"]
+    a, b, c = (o["id"] for o in doc["options"])
+    good, same, bad = (f["id"] for f in doc["futures"])
+    crit = [x["id"] for x in doc["criteria"]]
+    if key == "phd":
+        doc["keeps"] = {a: [b], b: [NONE], c: [a, b]}
+        doc["outcomes"] = {good: {a: 5, b: 4, c: 4}, same: {a: 3, b: 4, c: 3}, bad: {a: 1, b: 2, c: 3}}
+        doc["weights_later"] = dict(zip(crit, (4, 2, 5, 5)))
+        doc["changes_me"] = [a]
+    else:
+        doc["keeps"] = {a: [b, c], b: [NONE], c: [a, b]}
+        doc["outcomes"] = {good: {a: 2, b: 5, c: 4}, same: {a: 3, b: 2, c: 4}, bad: {a: 3, b: 1, c: 3}}
+        doc["weights_later"] = dict(zip(crit, (5, 3, 4, 5)))
+        doc["changes_me"] = [b]
+    doc["gut"] = a if key == "phd" else b
     return doc

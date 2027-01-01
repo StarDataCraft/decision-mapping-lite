@@ -34,7 +34,7 @@ def test_every_page_opens_in_both_languages(script, lang):
             at.session_state["step"] = step
             at.run()
             assert not at.exception
-    for view in ("review", "how"):
+    for view in ("stress", "review", "how"):
         at.session_state["view"] = view
         at.run()
         assert not at.exception
@@ -84,7 +84,7 @@ def test_draft_fills_only_empty_signals():
     click(at, "ex_phd")
     d = doc(at)
     o = d["options"][2]
-    o["commit"] = "我自己写的"
+    o["commit"], o["stop"] = "我自己写的", ""
     at.session_state["step"] = 5
     at.run()
     click(at, f"draft_{o['id']}")
@@ -102,3 +102,70 @@ def test_review_is_recorded():
     at.run()
     click(at, "rv_save")
     assert doc(at)["reviews"][0]["decision"] == "commit"
+
+
+@pytest.mark.parametrize("test", ["route", "futures", "selves", "again"])
+def test_each_stress_test_opens(test):
+    at = start()
+    click(at, "ex_phd")
+    click(at, "to_stress")
+    at.session_state["test_pick"] = test
+    at.run()
+    assert not at.exception
+
+
+def test_stress_page_without_a_conclusion_points_back():
+    at = start()
+    at.session_state["view"] = "stress"
+    at.run()
+    click(at, "stress_fix")
+    assert at.session_state["view"] == "map" and at.session_state["step"] == 6
+
+
+def test_second_round_can_be_cleared():
+    at = start()
+    click(at, "ex_phd")
+    d = doc(at)
+    d["scores_again"] = {o["id"]: {c["id"]: 3 for c in d["criteria"]} for o in d["options"]}
+    at.session_state["view"] = "stress"
+    at.session_state["test_pick"] = "again"
+    at.run()
+    click(at, "clear_again")
+    assert not any(doc(at)["scores_again"].values())
+
+
+def test_how_page_returns_to_where_you_were():
+    at = start()
+    click(at, "ex_phd")
+    click(at, "to_stress")
+    click(at, "to_how")
+    click(at, "how_back")
+    assert at.session_state["view"] == "stress"
+
+
+def test_coin():
+    at = start()
+    click(at, "ex_phd")
+    d = doc(at)
+    d["keeps"] = {}
+    at.session_state["step"] = 6
+    at.run()
+    click(at, "toss")
+    assert at.session_state["coin"] in {o["name"] for o in d["options"]}
+
+
+def test_removing_a_path_cleans_the_stress_data():
+    at = start()
+    click(at, "ex_phd")
+    gone = doc(at)["options"][0]["id"]
+    at.session_state["step"] = 2
+    at.run()
+    click(at, f"del_{gone}")
+    d = doc(at)
+    assert gone not in d["keeps"] and gone not in d["changes_me"]
+    assert all(gone not in row for row in d["outcomes"].values())
+    for view in ("map", "stress"):
+        at.session_state["view"] = view
+        at.session_state["step"] = 6
+        at.run()
+        assert not at.exception

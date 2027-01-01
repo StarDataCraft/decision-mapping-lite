@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import secrets
 from datetime import date, datetime, timedelta, timezone
 
 import streamlit as st
 
 from core import examples, playbook, report
-from core.analysis import CLEAR_WIN, RUNS, Result, analyze, missing, signal_gaps, triggers
-from core.model import MAX_CRITERIA, MAX_OPTIONS, blank, limits, named_options, new_criterion, new_option, normalize
+from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, analyze, missing, signal_gaps, triggers
+from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, NONE, blank, limits, named_options, new_criterion, new_option, normalize
 from ui import parts
 from ui.state import STEPS, T, bind, go, init, load, set_lang, ss
 
@@ -30,13 +31,15 @@ def run(default_lang: str = "zh") -> None:
     parts.band(small=ss.view != "map" or ss.step > 1)
 
     with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
-        views = {"map": T("做决定", "Decide"), "review": T("复盘", "Review"), "how": T("怎么算的", "How it works")}
-        if ss.get("view_pick") is None:
+        if ss.view == "how":
+            st.button(T("返回", "Back"), on_click=_show, args=(ss.get("came_from", "map"),), key="how_back")
+        else:
+            views = {"map": T("做决定", "Decide"), "stress": T("压力测试", "Stress test"), "review": T("复盘", "Review")}
             ss.view_pick = ss.view
-        st.segmented_control(
-            T("页面", "Page"), list(views), format_func=views.get, key="view_pick", required=True,
-            label_visibility="collapsed", on_change=_set_view,
-        )
+            st.segmented_control(
+                T("页面", "Page"), list(views), format_func=views.get, key="view_pick", required=True,
+                label_visibility="collapsed", on_change=_set_view,
+            )
         if ss.get("lang_pick") is None:
             ss.lang_pick = ss.lang
         st.segmented_control(
@@ -44,9 +47,11 @@ def run(default_lang: str = "zh") -> None:
             label_visibility="collapsed", on_change=set_lang,
         )
 
-    {"map": page_map, "review": page_review, "how": page_how}[ss.view]()
+    {"map": page_map, "stress": page_stress, "review": page_review, "how": page_how}[ss.view]()
 
     st.divider()
+    if ss.view != "how":
+        st.button(T("结果是怎么算的，依据是什么", "How this works, and the research behind it"), on_click=_show, args=("how",), type="tertiary", key="to_how")
     st.caption(
         T(
             "你写的内容只在这次打开期间处理，不会保存。刷新或关闭页面就会清空，要留底请下载。这里整理的是你自己的判断，不是医疗、法律或财务建议。",
@@ -61,9 +66,11 @@ def _set_view() -> None:
     ss.nav += 1
 
 
-def _show_map(step: int) -> None:
-    ss.view = ss.view_pick = "map"
-    go(step)
+def _show(view: str, step: int | None = None) -> None:
+    if view == "how":
+        ss.came_from = ss.view
+    ss.view = view
+    go(step or ss.step)
 
 
 # ---------- the six steps ----------
@@ -167,7 +174,11 @@ def _add_option() -> None:
 def _drop_option(oid: str) -> None:
     d = ss.doc
     d["options"] = [o for o in d["options"] if o["id"] != oid]
-    d["scores"].pop(oid, None)
+    for grid in (d["scores"], d["scores_again"], d["keeps"]):
+        grid.pop(oid, None)
+    for row in d["outcomes"].values():
+        row.pop(oid, None)
+    d["changes_me"] = [x for x in d["changes_me"] if x != oid]
     if d["gut"] == oid:
         d["gut"] = None
 
@@ -226,7 +237,8 @@ def _add_criterion(key: str) -> None:
 
 def _drop_criterion(cid: str) -> None:
     ss.doc["criteria"] = [c for c in ss.doc["criteria"] if c["id"] != cid]
-    for row in ss.doc["scores"].values():
+    ss.doc["weights_later"].pop(cid, None)
+    for row in (*ss.doc["scores"].values(), *ss.doc["scores_again"].values()):
         row.pop(cid, None)
 
 
@@ -352,6 +364,10 @@ def step_signals() -> None:
         with st.container(border=True):
             st.markdown(f"**{esc(o['name'])}**")
             _signal(o, "commit", T("看到什么，就继续加码？", "What would make you commit further?"), T("例如：3 周内拿到 3 个面试", "For example: 3 interviews within 3 weeks"))
+            bind(
+                st.segmented_control, T("你估计有多大可能看到它？复盘时会拿来对照", "How likely do you think that is? You will check this when you review"),
+                "options", o["id"], "chance", options=list(CHANCES), format_func=lambda n: f"{n}%",
+            )
             _signal(o, "stop", T("看到什么，就停下或换路？", "What would make you stop or switch?"), T("例如：投了 40 份没有 1 个面试", "For example: 40 applications and not 1 interview"))
             if not o["commit"].strip() or not o["stop"].strip():
                 st.button(T("帮我起草空着的", "Draft the empty ones"), key=f"draft_{o['id']}", on_click=_draft, args=(o["id"], r.days if r else 14))
@@ -394,9 +410,29 @@ def step_result() -> None:
     title, body = report.verdict(doc, r, ss.lang)
     if doc["decision"].strip():
         st.caption(esc(doc["decision"]))
-    st.html(f"<h2 class='dm-verdict' style='padding:0'>{parts.escape(title)}</h2><p class='dm-lede'>{parts.escape(body)}</p>")
+    st.html(f"<h2 lang='{ss.lang}' class='dm-verdict' style='padding:0'>{parts.escape(title)}</h2><p class='dm-lede'>{parts.escape(body)}</p>")
+    if r.verdict == "route":
+        parts.route_strip(r)
+    if r.verdict == "either":
+        _coin(r)
     parts.decision_map(r)
     parts.path_table(r)
+
+    more = report.worth_thinking(r, ss.lang)
+    if more:
+        st.subheader(T("还值得再想吗？", "Is it worth thinking more?"))
+        st.markdown(f"**{more[0]}**  \n{esc(more[1])}")
+
+    if r.lead and r.second:
+        st.subheader(T("这个结论扛得住吗？", "Does this conclusion hold up?"))
+        st.markdown(report.stress_summary(doc, r, ss.lang))
+        tests = [x for x in report.stress(doc, r, ss.lang) if x[2] is not None]
+        if tests:
+            parts.test_list(tests)
+        st.button(
+            T("做压力测试", "Run the stress tests") if len(tests) < 4 else T("看压力测试", "See the stress tests"),
+            on_click=_show, args=("stress",), key="to_stress",
+        )
 
     found = report.notes(doc, r, ss.lang)
     if found:
@@ -438,6 +474,40 @@ def step_result() -> None:
             st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart, key="restart")
 
 
+def _toss(names: list[str]) -> None:
+    ss.coin = secrets.choice(names)
+    ss.pop(f"coin_feel{ss.gen}", None)
+
+
+def _coin(r: Result) -> None:
+    names = [r.lead.name, r.second.name]
+    if not ss.coin or ss.coin not in names:
+        st.button(T("抛一枚硬币", "Toss a coin"), on_click=_toss, args=(names,), key="toss", icon=":material/paid:")
+        return
+    st.markdown(T(f"硬币说：**{esc(ss.coin)}**", f"The coin says: **{esc(ss.coin)}**"))
+    feel = st.segmented_control(
+        T("你的第一反应是？", "What was your first reaction?"), ["relief", "regret", "none"],
+        format_func={"relief": T("松一口气", "Relief"), "regret": T("有点失望", "Disappointment"), "none": T("没感觉", "Nothing")}.get,
+        key=f"coin_feel{ss.gen}",
+    )
+    other = names[1] if ss.coin == names[0] else names[0]
+    if feel:
+        st.info(
+            {
+                "relief": T(f"那就是它了：{esc(ss.coin)}。", f"Then that is the one: {esc(ss.coin)}."),
+                "regret": T(f"你其实已经有答案了：{esc(other)}。", f"You already had your answer: {esc(other)}."),
+                "none": T("那就真的都行。照硬币说的走，把精力留给走好它。", "Then either really is fine. Go with the coin and save your energy for doing it well."),
+            }[feel]
+        )
+    if r.lead.status_quo or r.second.status_quo:
+        st.caption(
+            T(
+                "有一项两万多次抛硬币的实验：为大事纠结的人里，被硬币指向改变的那些，半年后平均更开心。平均不等于你，但僵持不下时，可以给改变多一点分量。",
+                "In an experiment with over 20,000 coin tosses, people stuck on a big decision were on average happier six months later if the coin told them to change. An average is not you, but in a tie, change deserves a little extra weight.",
+            )
+        )
+
+
 def _signals_summary(doc: dict, r: Result) -> None:
     st.subheader(T("你的证据门槛", "Your signals"))
     o = report.target(doc, r)
@@ -454,8 +524,12 @@ def _signals_summary(doc: dict, r: Result) -> None:
 
 def _save_review() -> None:
     g = ss.gen
+    o = report.target(ss.doc, analyze(ss.doc))
+    seen = ss.get(f"rv_c{g}")
     ss.doc["reviews"].append(
         {
+            "chance": str(o["chance"] or "") if seen in ("yes", "no") else "",
+            "hit": {"yes": "1", "no": "0"}.get(seen, ""),
             "date": today().isoformat(),
             "decision": ss[f"rv_dec{g}"],
             "happened": (ss.get(f"rv_hap{g}") or "").strip(),
@@ -534,7 +608,218 @@ def page_review() -> None:
                 T("下载新存档", "Download the new file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json",
                 on_click="ignore", key="dl_review",
             )
-            st.button(T("更新打分，再看一次地图", "Update scores and see the map again"), on_click=_show_map, args=(4,), key="rv_again")
+            st.button(T("更新打分，再看一次地图", "Update scores and see the map again"), on_click=_show, args=("map", 4), key="rv_again")
+
+    _calibration()
+
+
+def _calibration() -> None:
+    """Forecasts against outcomes, across this file and any older ones the person adds."""
+    st.subheader(T("你的预测准不准？", "How good are your forecasts?"))
+    st.caption(
+        T(
+            "你在门槛那一步估过可能性。把以前的存档也放进来，样本越多越看得清。",
+            "You gave a chance for each signal. Add older files too: the more there are, the clearer the picture.",
+        )
+    )
+    files = st.file_uploader(
+        T("其他存档（可多选）", "Other files (choose several)"), type="json", accept_multiple_files=True, key=f"cal{ss.gen}", max_upload_size=2,
+    )
+    docs, bad = {json.dumps(ss.doc["reviews"], sort_keys=True): ss.doc["reviews"]}, 0
+    for f in files or []:
+        try:
+            old = normalize(json.loads(f.getvalue().decode("utf-8-sig")), ss.lang)["reviews"]
+            docs[json.dumps(old, sort_keys=True)] = old  # the same history twice counts once
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            bad += 1
+    if bad:
+        st.error(T(f"有 {bad} 个文件打不开，已跳过。", f"{bad} could not be opened and were skipped."))
+    got = report.calibration([x for v in docs.values() for x in v])
+    if not got:
+        st.markdown(T("还没有可以对照的预测。写信号时估一个可能性，复盘时就会出现在这里。", "No forecasts to check yet. Give a chance when you write a signal and it will show up here when you review."))
+        return
+    n, said, came = got
+    st.markdown(
+        T(
+            f"{n} 次预测里，你平均估 **{said:.0f}%**，实际出现了 **{came:.0f}%**。",
+            f"Over {n} forecast{'s' if n > 1 else ''} you gave **{said:.0f}%** on average, and **{came:.0f}%** came true.",
+        )
+    )
+    if n < 5:
+        st.caption(T("不到 5 次，先别下结论。", "Fewer than 5, so draw no conclusion yet."))
+    elif abs(said - came) < 10:
+        st.caption(T("你的把握和现实对得上。", "Your confidence matches reality."))
+    elif said > came:
+        st.caption(T("你偏乐观。下次估完，先减一点再写。", "You lean optimistic. Next time, take a little off before writing it down."))
+    else:
+        st.caption(T("你偏悲观。事情比你以为的更常成。", "You lean pessimistic. Things work out more often than you expect."))
+
+
+# ---------- stress tests ----------
+
+
+def page_stress() -> None:
+    doc = ss.doc
+    r = analyze(doc)
+    st.subheader(T("这个结论扛得住吗？", "Does this conclusion hold up?"))
+    if r is None or r.lead is None or r.second is None:
+        st.markdown(
+            T(
+                "先要有一个结论，才能测试它。把打分填完，并且至少有两条路径不碰底线。",
+                "There has to be a conclusion to test. Finish scoring, with at least two paths that stay inside your limits.",
+            )
+        )
+        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", 6), type="primary", key="stress_fix")
+        return
+    st.markdown(
+        T(
+            f"目前分数领先的是「{esc(r.lead.name)}」。它建立在四个假设上，下面一个一个地拆。每项一两分钟，做哪项都行。",
+            f"“{esc(r.lead.name)}” leads on score. That rests on four assumptions. Take them apart one at a time. Each takes a minute or two, in any order.",
+        )
+    )
+    items = report.stress(doc, r, ss.lang)
+    parts.test_list(items)
+    names = {k: n for k, n, _, _ in items}
+    if ss.get("test_pick") is None:
+        ss.test_pick = next((k for k, _, held, _ in items if held is None), "route")
+    st.segmented_control(
+        T("选一项", "Pick one"), list(names), format_func=names.get, key="test_pick", required=True, label_visibility="collapsed", width="stretch",
+    )
+    {"route": _test_route, "futures": _test_futures, "selves": _test_selves, "again": _test_again}[ss.test_pick](doc, r)
+
+    st.subheader(T("找一个不会顺着你说的 AI", "Get an AI that will not agree with you"))
+    st.markdown(
+        T(
+            "直接问 AI 该选哪个，它容易顺着你的倾向说。这段话故意不告诉它你的分数、直觉和领先的路径，只让它挑错。复制给你常用的 AI，再带着它的反对意见回来改分数。",
+            "Ask an AI which to choose and it tends to go along with what you already lean towards. This text leaves out your scores, your gut feeling and the leader, and asks only for faults. Paste it into the AI you use, then bring its objections back to your scores.",
+        )
+    )
+    with st.expander(T("看这段话，右上角可以复制", "See the text, with a copy button at the top right")):
+        st.code(report.brief(doc, ss.lang), language=None, wrap_lines=True)
+        st.caption(T("里面有你写的路径和底线。不想让那个 AI 知道的，先删掉。", "It includes your paths and limits. Remove anything you would rather not share with that AI."))
+
+
+def _test_route(doc: dict, r: Result) -> None:
+    st.markdown(
+        T(
+            "**路可以有先有后。** 一条没把握但留有退路的路，常常比分数更高、却会关上门的路更值得先走。",
+            "**Paths can come in sequence.** An uncertain path with ways out is often a better first step than a higher-scoring one that closes doors.",
+        )
+    )
+    opts = named_options(doc)
+    labels = {o["id"]: esc(o["name"]) for o in opts} | {NONE: T("都转不了", "None of them")}
+    for o in opts:
+        others = [x["id"] for x in opts if x["id"] != o["id"]] + [NONE]
+        bind(
+            st.pills, T(f"先走「{esc(o['name'])}」一段时间，之后还能转去哪几条？", f"After a while on “{esc(o['name'])}”, which could you still move to?"),
+            "keeps", o["id"], options=others, format_func=lambda k: labels.get(k, ""), selection_mode="multi",
+        )
+    t = r.route
+    if t:
+        parts.route_strip(r)
+        order = sorted(t.values, key=lambda k: -t.values[k])
+        parts.number_table(
+            [T("第一步", "First step"), T("只看分数", "Score alone"), T("算上退路", "With ways out")],
+            [(r.row(k), [f"{r.row(k).score:.0f}", f"{t.values[k]:.0f}"], k == t.first.id) for k in order],
+        )
+        if t.closes:
+            st.caption(T("走这一步会关上：", "This step closes: ") + esc(T("、", ", ").join(x.name for x in t.closes)))
+
+
+def _test_futures(doc: dict, r: Result) -> None:
+    st.markdown(
+        T(
+            "**不用猜哪种未来会来。** 找一条在哪种未来里都不会太后悔的路。先挑一件你控制不了、又很影响结果的事，比如行情、政策、家人的健康，再改成它的三种走向。",
+            "**You do not have to guess which future comes.** Look for the path you would not badly regret in any of them. Think of something you cannot control that matters a lot, such as the market, a policy or a relative's health, and name three ways it could go.",
+        )
+    )
+    opts = named_options(doc)
+    for n, f in enumerate(doc["futures"], 1):
+        with st.container(border=True):
+            bind(st.text_input, T(f"未来 {n}", f"Future {n}"), "futures", f["id"], "name", max_chars=30)
+            st.caption(T("在这种未来里，每条路走得怎么样？1 很差，5 很好", "How does each path do in this future? 1 poorly, 5 very well"))
+            for o in opts:
+                bind(st.segmented_control, esc(o["name"]), "outcomes", f["id"], o["id"], options=[1, 2, 3, 4, 5])
+    t = r.futures
+    if t:
+        rows = sorted((x for x in r.rows if not x.blocked), key=lambda x: (t.regret[x.id], x.id != t.best.id))
+        parts.number_table(
+            [T("路径", "Path"), T("最坏差多少", "Worst gap"), T("发生在", "In")],
+            [(x, [f"{t.regret[x.id]:g}", t.where[x.id] if t.regret[x.id] else "–"], x.id == t.best.id) for x in rows],
+        )
+        st.caption(T("最坏差多少：在最不利的未来里，它比当时最好的路径低几分。越小越稳。", "Worst gap: how far it falls behind the best path in its least favourable future. Smaller is steadier."))
+
+
+def _test_selves(doc: dict, r: Result) -> None:
+    st.markdown(
+        T(
+            "**你也会变。** 想象十年后的你，已经过着其中一种生活，正回头看今天。那时的你，会觉得每条标准有多重要？",
+            "**You will change too.** Picture yourself in ten years, living one of these lives and looking back at today. How much would each criterion matter to that person?",
+        )
+    )
+    for c in doc["criteria"]:
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap="small"):
+            st.markdown(f"**{esc(c['name'])}**  \n" + T(f"现在是 {c['weight']}", f"Now {c['weight']}"), width="content")
+            bind(st.segmented_control, c["name"], "weights_later", c["id"], options=[1, 2, 3, 4, 5], label_visibility="collapsed")
+    opts = named_options(doc)
+    labels = {o["id"]: esc(o["name"]) for o in opts}
+    bind(
+        st.pills, T("哪几条路走过之后，你可能会变成另一个人？（选填）", "Which paths might change who you are? (optional)"), "changes_me",
+        options=list(labels), format_func=lambda k: labels.get(k, ""), selection_mode="multi",
+    )
+    changing = [labels[k] for k in doc["changes_me"] if k in labels]
+    if changing:
+        st.info(
+            T(
+                f"对「{'、'.join(changing)}」，现在的打分参考价值有限：给它打分的人，和走完它的人，在意的可能不是同一件事。与其继续想象，不如去问两个走过的人，他们后来在意的东西变了没有。",
+                f"Your scores for {', '.join(changing)} can only tell you so much. The person scoring it and the person who has lived it may not want the same things. Rather than imagine harder, ask two people who did it whether what they care about changed.",
+            )
+        )
+    t = r.selves
+    if t:
+        rows = sorted((x for x in r.rows if not x.blocked), key=lambda x: -min(x.score, t.scores[x.id]))
+        parts.number_table(
+            [T("路径", "Path"), T("现在的你", "You now"), T("十年后的你", "You in ten years")],
+            [(x, [f"{x.score:.0f}", f"{t.scores[x.id]:.0f}"], x.id == t.shared.id) for x in rows],
+        )
+        st.caption(T("排在最前的，是两个你都比较能接受的那条。", "The one at the top is the path both of you can best live with."))
+
+
+def _clear_again() -> None:
+    ss.doc["scores_again"] = {}
+    for k in [k for k in ss if isinstance(k, str) and k.startswith(f"{ss.gen}|scores_again|")]:
+        del ss[k]
+
+
+def _test_again(doc: dict, r: Result) -> None:
+    st.markdown(
+        T(
+            "**同一个问题，你换个时间会给出不同的答案。** 先假设第一遍打错了，想想错在哪，再凭现在的判断重打一遍。最好隔一两天，用存档回来做。第一遍的分数先不给你看。",
+            "**Ask yourself the same thing at another time and the answer moves.** Assume your first round was wrong, think about why, then score again on what you believe now. Best done a day or two later, from your saved file. Your first scores stay hidden.",
+        )
+    )
+    opts = list(reversed(named_options(doc)))  # a different order, so the first round is harder to copy
+    for c in reversed(doc["criteria"]):
+        with st.container(border=True):
+            st.markdown(f"**{esc(c['name'])}**")
+            for o in opts:
+                bind(st.segmented_control, esc(o["name"]), "scores_again", o["id"], c["id"], options=[1, 2, 3, 4, 5])
+    t = r.again
+    if t:
+        o, c, one, two = t.widest
+        if one != two:
+            st.info(
+                T(
+                    f"差得最多的是「{esc(o)}」在「{esc(c)}」上：第一遍 {one}，第二遍 {two}。这一格你其实还不知道，值得去查。",
+                    f"The widest gap is “{esc(o)}” on “{esc(c)}”: {one} the first time, {two} the second. That is the one you do not really know yet, so find out.",
+                )
+            )
+        st.caption(T("现在所有结果都用两遍的平均分来算。", "All results now use the average of both rounds."))
+    left = sum(not doc["scores_again"].get(o["id"], {}).get(c["id"]) for o in opts for c in doc["criteria"])
+    if left:
+        st.caption(T(f"还差 {left} 格。全部打完才会生效。", f"{left} to go. Nothing changes until all are done."))
+    if any(doc["scores_again"].values()):
+        st.button(T("清掉第二遍", "Clear the second round"), on_click=_clear_again, key="clear_again")
 
 
 # ---------- how it works ----------
@@ -545,52 +830,89 @@ def page_how() -> None:
     st.markdown(
         T(
             f"""
-全部是看得见的算术，没有用 AI 猜你的想法。
+全部是看得见的算术，这里没有用 AI 猜你的想法。
 
 **得分。** 每条标准的 1 到 5 分按权重平均，再换算成 0 到 100。
 
-**排第一的比例。** 你的权重和打分都不会刚好准确，所以程序把它们随机晃动 {RUNS:,} 次，数一数每条路径有多少次排第一。分数越是靠猜，晃动越大。它说的是你的结论稳不稳，不是成功的概率。
+**排第一的比例。** 把权重和打分随机晃动 {RUNS:,} 次，数每条路径有多少次排第一。越靠猜，晃动越大。它说的是结论稳不稳，不是成功的概率。
 
-**底线。** 会碰到底线的路径仍显示在图上，但不参与排名。
+**还值得再想吗。** 假设每次晃动你都能提前看到真相，选择平均会好多少分，这就是继续查的价值上限。低于 {ENOUGH} 分就不值得再想。
 
-**风险。** 最坏情况的严重程度乘以可能性，满分 25，到 12 算偏高。
+**先后顺序。** 先走一条路，看清它真实的样子，再决定留下还是转去还开着的最好的那条。转一次扣 {SWITCH_COST} 分。
 
-**结论。** 按下面的顺序判断，遇到第一个符合的就停：
+**不同的未来。** 不给未来定概率，只看每条路在最不利的那种未来里，比当时最好的路差多少。
+
+**十年后的你。** 用另一组权重重算，再找两组权重下较低的那个分数最高的路径。
+
+**再打一遍分。** 两遍取平均。如果你前后不一致的程度比原来假设的大，晃动也跟着变大。
+
+**结论。** 按顺序判断，遇到第一个符合的就停：
 
 1. 所有路径都碰到底线：先找新路径
 2. 睡眠或情绪不稳，而领先的路径难回头或风险偏高：先稳住
 3. 最高分低于 45：现有路径都不够好
-4. 维持现状至少 {CLEAR_WIN:.0%} 的次数排第一：主动选择维持现状
-5. 其他路径这样领先，不难回头且风险不高：可以动手
-6. 同样领先，但难回头或风险偏高：先小规模验证
-7. 前两名接近，都容易回头、风险不高：选更想做的那条
-8. 其他情况：还分不出高下，去查证
+4. 算上先后顺序，另一条更适合当第一步：先走它
+5. 维持现状至少 {CLEAR_WIN:.0%} 的次数排第一：主动选择维持现状
+6. 其他路径这样领先，不难回头且风险不高：可以动手
+7. 同样领先，但难回头或风险偏高：先小规模验证
+8. 前两名接近，都容易回头、风险不高：选更想做的那条
+9. 其他情况：还分不出高下，先小规模试
 
-这些分界线是经验值，不是科学常数。结果和你的感觉不一样时，那个不一样本身就是有用的信息。
+这些分界线是经验值，不是科学常数。
 """,
             f"""
-It is all visible arithmetic. No AI guesses what you think.
+It is all visible arithmetic. No AI here guesses what you think.
 
 **Score.** Your 1 to 5 marks are averaged by weight and rescaled to 0 to 100.
 
-**Share in first place.** Your weights and marks are never exactly right, so the app shakes them at random {RUNS:,} times and counts how often each path comes first. The more you were guessing, the harder it shakes. This tells you how stable your conclusion is. It is not a chance of success.
+**Share in first place.** Weights and marks are shaken at random {RUNS:,} times to count how often each path comes first. The more you were guessing, the harder it shakes. It tells you how stable the conclusion is, not your chance of success.
 
-**Limits.** A path that crosses a limit stays on the map but is left out of the ranking.
+**Is it worth thinking more.** Suppose you could see the truth in every one of those runs. How much better would your choice be on average? That is the most that checking can add. Under {ENOUGH} points, stop.
 
-**Risk.** Severity of the worst case times its likelihood, out of 25. From 12 up counts as high.
+**Sequence.** Take a path, see what it is really like, then stay or move to the best one still open. Each move costs {SWITCH_COST} points.
 
-**Verdict.** Checked in this order, stopping at the first match:
+**Futures.** No odds are put on the futures. Each path is judged by how far it falls behind the best one in its least favourable future.
+
+**In ten years.** Scores are worked out again with a second set of weights, then compared by each path's lower score of the two.
+
+**Second score.** The two rounds are averaged. If you turn out less consistent than assumed, the shaking grows to match.
+
+**Verdict.** Checked in order, stopping at the first match:
 
 1. Every path crosses a limit: find a new path
 2. Sleep or mood is unsettled and the leader is hard to undo or risky: steady yourself first
 3. The best score is under 45: no path is good enough
-4. Keeping things as they are comes first at least {CLEAR_WIN:.0%} of the time: stay, on purpose
-5. Another path leads that clearly, is not hard to undo and not risky: go ahead
-6. Same, but hard to undo or risky: test it small first
-7. The top two are close, both easy to undo and low risk: take the one you want more
-8. Anything else: too close to call, go and find out
+4. Counting sequence, another path makes a better first step: start there
+5. Keeping things as they are comes first at least {CLEAR_WIN:.0%} of the time: stay, on purpose
+6. Another path leads that clearly, is not hard to undo and not risky: go ahead
+7. Same, but hard to undo or risky: test it small first
+8. The top two are close, both easy to undo and low risk: take the one you want more
+9. Anything else: too close to call, run a small trial
 
-These cut-offs are rules of thumb, not scientific constants. When the result disagrees with your feeling, that disagreement is useful in itself.
+These cut-offs are rules of thumb, not scientific constants.
+""",
+        )
+    )
+    st.subheader(T("背后的研究，和它们的局限", "The research behind it, and its limits"))
+    st.markdown(
+        T(
+            """
+- **先后顺序**借自深度不确定性下的决策方法，原本用来规划莱茵河三角洲的水利：[适应性路径](https://doi.org/10.1016/j.gloenvcha.2012.12.006)。用在个人决定上是这里的改编，没有专门验证过。
+- **还值得再想吗**来自医疗经济学常用的[信息价值分析](https://pmc.ncbi.nlm.nih.gov/articles/PMC7373630)。
+- **再打一遍分**：同一个人两次估计取平均，通常比一次更准，[重复实验](https://pmc.ncbi.nlm.nih.gov/articles/PMC4112915)也得到了这个结果。这些研究考的是有标准答案的问题，不是人生选择。
+- **十年后的你**：一项[一万九千多人的研究](https://midus.wisc.edu/wp-content/uploads/2024/04/1256.pdf)认为，人会低估自己将来的变化。后来有人用另一批数据得出相反结论，[双方还在争论](https://midus.wisc.edu/wp-content/uploads/2024/04/2073.pdf)。
+- **抛硬币**来自[莱维特的实验](https://academic.oup.com/restud/article-abstract/88/1/378/5834495)。参加的人是自己找上门的，不一定代表所有人。
+- **估计可能性再对照**：在[多年的预测比赛](https://escholarship.org/uc/item/1700r340)里，有及时反馈的人，把握和准确度大体对得上。
+- **不顺着你说的 AI**：2026 年[《科学》上的实验](https://www.science.org/doi/10.1126/science.aec8352)发现，讨好型 AI 会让人在人际冲突里更确信自己没错。同年[另一项实验](https://arxiv.org/pdf/2607.28133)却发现，AI 的建议平均会让人离开原来的倾向。所以这里只做一件稳妥的事：不告诉它你偏向哪边。
+""",
+            """
+- **Sequence** is borrowed from methods for deciding under deep uncertainty, first used to plan water management in the Rhine delta: [adaptive pathways](https://doi.org/10.1016/j.gloenvcha.2012.12.006). Applying it to personal decisions is this app's adaptation and has not been tested as such.
+- **Is it worth thinking more** comes from [value of information analysis](https://pmc.ncbi.nlm.nih.gov/articles/PMC7373630), common in health economics.
+- **Second score**: averaging two estimates by the same person usually beats one, and a [replication](https://pmc.ncbi.nlm.nih.gov/articles/PMC4112915) found the same. Those studies used questions with a right answer, not life choices.
+- **In ten years**: a [study of over 19,000 people](https://midus.wisc.edu/wp-content/uploads/2024/04/1256.pdf) argued that we underestimate how much we will change. Others reached the opposite conclusion from different data, and [the two sides still disagree](https://midus.wisc.edu/wp-content/uploads/2024/04/2073.pdf).
+- **The coin** comes from [Levitt's experiment](https://academic.oup.com/restud/article-abstract/88/1/378/5834495). People volunteered for it, so they may not stand for everyone.
+- **Giving a chance and checking it**: in a [multi-year forecasting tournament](https://escholarship.org/uc/item/1700r340), people who got timely feedback had confidence that broadly matched their accuracy.
+- **An AI that will not agree with you**: a 2026 [experiment in Science](https://www.science.org/doi/10.1126/science.aec8352) found that flattering AI made people surer they were right in conflicts with others. [Another that year](https://arxiv.org/pdf/2607.28133) found AI advice moved people away from their first leaning on average. So this app does one safe thing: it does not tell the AI which way you lean.
 """,
         )
     )

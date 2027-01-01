@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from core.model import limits, lines, named_options, score
+from core.model import limits, lines, mark, named_options, score, second_round_done
 
 RUNS = 4000
 CLEAR_WIN = 0.75  # share of runs in which the leader must stay first to count as clear
@@ -15,6 +15,9 @@ HIGH_RISK = 12  # severity x likelihood, out of 25
 # How far a 1-5 score may be off, as a standard deviation, by how well it is grounded.
 SCORE_SD = {"guess": 1.0, "some": 0.6, "firsthand": 0.3}
 WEIGHT_SD = 0.3
+SWITCH_COST = 3  # points lost when a path is tried and then left for another
+ROUTE_GAIN = 2  # points by which another first step must beat the leader to change the advice
+ENOUGH, WORTH_IT = 2, 6  # points: below the first, more information is hardly worth it
 WINDOW = {"none": 14, "month": 10, "week": 3}
 
 
@@ -46,6 +49,40 @@ class Flip:
 
 
 @dataclass
+class Route:
+    """Paths in sequence: what each first step is worth once the ways out are counted."""
+    first: Row
+    then: Row | None
+    closes: list[Row]
+    values: dict[str, float]  # option id -> value as a first step, 0-100
+    holds: bool
+
+
+@dataclass
+class Futures:
+    best: Row  # smallest worst-case regret
+    regret: dict[str, float]  # option id -> largest gap to the best path, in marks
+    where: dict[str, str]  # option id -> the future in which that gap occurs
+    holds: bool
+
+
+@dataclass
+class Selves:
+    later: Row  # the leader under the weights of ten years on
+    shared: Row  # the path whose lower score across both selves is highest
+    scores: dict[str, float]
+    holds: bool
+
+
+@dataclass
+class Again:
+    drift: float  # typical gap between the two rounds, in marks
+    first_lead: str
+    widest: tuple[str, str, int, int]  # option, criterion, first mark, second mark
+    holds: bool
+
+
+@dataclass
 class Result:
     verdict: str
     rows: list[Row]
@@ -56,10 +93,21 @@ class Result:
     dominated: list[tuple[str, str]] = field(default_factory=list)  # (worse, better)
     unsteady: bool = False
     days: int = 14
+    evpi: float = 0.0  # points expected from removing all doubt; the most that checking can add
+    route: Route | None = None
+    futures: Futures | None = None
+    selves: Selves | None = None
+    again: Again | None = None
+
+    @property
+    def tests(self) -> list:
+        return [self.route, self.futures, self.selves, self.again]
 
     @property
     def target(self) -> Row | None:
         """The path to act on. Staying put teaches nothing, so when it is close, test the challenger."""
+        if self.verdict == "route":
+            return self.route.first
         if self.lead and self.lead.status_quo and self.second and self.verdict in ("test", "either"):
             return self.second
         return self.lead
@@ -102,7 +150,7 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
     known_limits = set(limits(doc))
 
     w = np.array([c["weight"] for c in crit], dtype=float)
-    s = np.array([[score(doc, o["id"], c["id"]) for c in crit] for o in opts], dtype=float)
+    s = np.array([[mark(doc, o["id"], c["id"]) for c in crit] for o in opts], dtype=float)
     base = s @ (w / w.sum())
     blocked = [[b for b in o["breaks"] if b in known_limits] for o in opts]
     open_ = np.array([not b for b in blocked])
@@ -110,6 +158,9 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
     # Shake the weights and the scores together and count who comes first.
     rng = np.random.default_rng(7)
     sd = np.array([SCORE_SD[o["confidence"]] for o in opts])
+    again = _again(doc, opts, crit, w, open_)
+    if again:  # measured inconsistency replaces the assumed one wherever it is larger
+        sd = np.maximum(sd, again.drift / np.sqrt(2))
     ws = w * np.exp(rng.normal(0, WEIGHT_SD, (runs, len(crit))))
     ws /= ws.sum(axis=1, keepdims=True)
     ss = np.clip(s + rng.normal(0, 1, (runs, *s.shape)) * sd[None, :, None], 1, 5)
@@ -139,7 +190,7 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
     ]
     order = sorted((i for i in range(len(opts)) if open_[i]), key=lambda i: (-base[i], -wins[i]))
 
-    res = Result("blocked", rows, unsteady=is_unsteady(doc), days=WINDOW[doc["deadline"]])
+    res = Result("blocked", rows, unsteady=is_unsteady(doc), days=WINDOW[doc["deadline"]], again=again)
     for i in range(len(opts)):
         for j in range(len(opts)):
             if i != j and open_[j] and (s[i] <= s[j]).all() and (s[i] < s[j]).any():
@@ -154,9 +205,12 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
         b = order[1]
         res.second = rows[b]
         res.flips = _flips(crit, w, s[a] - s[b])
-        pull = [(w[c] * sd[o], -abs(w[c]), opts[o]["name"].strip(), crit[c]["name"]) for o in (a, b) if not opts[o]["status_quo"] for c in range(len(crit))]
-        best = max(pull, key=lambda p: p[0])
-        res.check = (best[2], best[3])
+        mean = totals.mean(axis=0)
+        res.evpi = float(np.where(open_, totals, -np.inf).max(axis=1).mean() - mean[open_].max()) * 25
+        res.check = _worth_checking(ss, mean, w / w.sum(), opts, crit, open_, rows)
+    res.route = _route(doc, rows, ss @ (w / w.sum()), open_, res.lead)
+    res.futures = _futures(doc, rows, open_, res.lead)
+    res.selves = _selves(doc, rows, s, w, crit, open_, res.lead)
     res.verdict = _verdict(res)
     return res
 
@@ -174,6 +228,99 @@ def _flips(crit: list[dict], w: np.ndarray, d: np.ndarray) -> list[Flip]:
     return sorted(out, key=lambda f: abs(f.at - f.now))
 
 
+def _worth_checking(ss, mean, share, opts, crit, open_, rows) -> tuple[str, str] | None:
+    """The single mark whose true value would improve the choice most (its partial value of information)."""
+    best, found = 0.05 / 25, None
+    now = mean[open_].max()
+    for o in np.flatnonzero(open_):
+        if opts[o]["status_quo"]:
+            continue
+        rest = max((mean[j] for j in np.flatnonzero(open_) if j != o), default=-np.inf)
+        for c in range(len(crit)):
+            known = mean[o] + share[c] * (ss[:, o, c] - ss[:, o, c].mean())
+            gain = float(np.maximum(known, rest).mean() - now)
+            if gain > best:
+                best, found = gain, (rows[o].name, crit[c]["name"])
+    return found
+
+
+def _route(doc, rows, outcomes, open_, lead) -> Route | None:
+    """Try a path, see how it really is, then stay or move to the best path still open.
+
+    An uncertain path with ways out is worth more than its score; one that closes doors is not.
+    """
+    keeps = doc["keeps"]
+    if len(rows) < 2 or any(not keeps.get(r.id) for r in rows):
+        return None
+    usable = {r.id: r for r, ok in zip(rows, open_) if ok}
+    values, nxt = {}, {}
+    for i, r in enumerate(rows):
+        if r.id not in usable:
+            continue
+        ways = [usable[k] for k in keeps[r.id] if k in usable and k != r.id]
+        nxt[r.id] = max(ways, key=lambda x: x.score, default=None)
+        seen = np.full(len(outcomes), r.score) if r.status_quo else r.score + (outcomes[:, i] - outcomes[:, i].mean()) * 25
+        out = nxt[r.id].score - SWITCH_COST if nxt[r.id] else -np.inf
+        values[r.id] = float(np.maximum(seen, out).mean())
+    top = max(values, key=values.get)
+    holds = top == lead.id or values[top] - values[lead.id] < ROUTE_GAIN
+    first = lead if holds else usable[top]
+    closes = [r for r in usable.values() if r.id != first.id and r.id not in keeps[first.id]]
+    return Route(first, nxt[first.id], closes, values, holds)
+
+
+def _futures(doc, rows, open_, lead) -> Futures | None:
+    """Minimax regret across futures nobody can put honest odds on."""
+    marks = [[doc["outcomes"].get(f["id"], {}).get(r.id) for r in rows] for f in doc["futures"]]
+    if any(m is None for row in marks for m in row):
+        return None
+    m = np.array(marks, dtype=float)
+    gap = np.where(open_, m, -np.inf).max(axis=1, keepdims=True) - m
+    worst = gap.max(axis=0)
+    idx = np.flatnonzero(open_)
+    i_lead = next(i for i, r in enumerate(rows) if r.id == lead.id)
+    holds = worst[i_lead] <= worst[idx].min()
+    best = lead if holds else rows[min(idx, key=lambda i: (worst[i], -m[:, i].sum(), -rows[i].score))]
+    return Futures(
+        best,
+        {r.id: float(worst[i]) for i, r in enumerate(rows)},
+        {r.id: doc["futures"][int(gap[:, i].argmax())]["name"] for i, r in enumerate(rows)},
+        bool(holds),
+    )
+
+
+def _selves(doc, rows, s, w, crit, open_, lead) -> Selves | None:
+    later = [doc["weights_later"].get(c["id"]) for c in crit]
+    if any(x is None for x in later):
+        return None
+    lw = np.array(later, dtype=float)
+    then = to100(s @ (lw / lw.sum()))
+    now = to100(s @ (w / w.sum()))
+    idx = np.flatnonzero(open_)
+    i_lead = next(i for i, r in enumerate(rows) if r.id == lead.id)
+    holds = then[i_lead] >= then[idx].max() - 1e-9
+    top = i_lead if holds else max(idx, key=lambda i: then[i])
+    shared = max(idx, key=lambda i: (min(now[i], then[i]), now[i] + then[i]))
+    return Selves(rows[top], rows[shared], {r.id: float(then[i]) for i, r in enumerate(rows)}, bool(holds))
+
+
+def _again(doc, opts, crit, w, open_) -> Again | None:
+    """Two rounds by the same person: how far apart they are, and whether the answer moves."""
+    if not second_round_done(doc) or not open_.any():
+        return None
+    one = np.array([[score(doc, o["id"], c["id"]) for c in crit] for o in opts], dtype=float)
+    two = np.array([[doc["scores_again"][o["id"]][c["id"]] for c in crit] for o in opts], dtype=float)
+    share = w / w.sum()
+    a1, both = (np.where(open_, x @ share, -np.inf) for x in (one, (one + two) / 2))
+    o, c = np.unravel_index(np.abs(one - two).argmax(), one.shape)
+    return Again(
+        float(np.sqrt(((one - two) ** 2).mean())),
+        opts[int(a1.argmax())]["name"].strip(),
+        (opts[o]["name"].strip(), crit[c]["name"], int(one[o, c]), int(two[o, c])),
+        bool(a1[int(both.argmax())] >= a1.max() - 1e-9),
+    )
+
+
 def _verdict(r: Result) -> str:
     a, b = r.lead, r.second
     hard = a.reversibility <= 2
@@ -182,6 +329,8 @@ def _verdict(r: Result) -> str:
         return "steady"
     if a.score < WEAK_SCORE:
         return "weak"
+    if r.route and not r.route.holds and r.route.first.risk < HIGH_RISK:
+        return "route"
     if a.win >= CLEAR_WIN and a.status_quo:
         return "stay"
     if a.win >= CLEAR_WIN:

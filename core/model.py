@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
-VERSION = 3
+VERSION = 4
 MAX_OPTIONS = 6
 MAX_CRITERIA = 8
 
@@ -15,6 +15,8 @@ SLEEP = ("good", "ok", "bad")
 EMOTION = ("calm", "mixed", "intense")
 DEADLINE = ("none", "month", "week")
 REGRET = ("not_trying", "failing", "same")
+CHANCES = (10, 30, 50, 70, 90)
+NONE = "none"  # an explicit "none of these", so that it differs from "not answered"
 
 
 def new_id() -> str:
@@ -36,6 +38,7 @@ def new_option(name: str = "", **extra: Any) -> dict:
         "breaks": [],  # ids of limits this path would cross
         "commit": "",
         "stop": "",
+        "chance": None,  # how likely the person thinks the signal to continue is, in percent
     }
     base.update(extra)
     return base
@@ -43,6 +46,10 @@ def new_option(name: str = "", **extra: Any) -> dict:
 
 def new_criterion(name: str, weight: int = 3) -> dict:
     return {"id": new_id(), "name": name, "weight": weight}
+
+
+def new_future(name: str) -> dict:
+    return {"id": new_id(), "name": name}
 
 
 def blank(lang: str = "zh") -> dict:
@@ -73,6 +80,13 @@ def blank(lang: str = "zh") -> dict:
         "regret": None,
         "identity": "",
         "reviews": [],
+        # Stress tests. All optional, and each one is ignored until it is complete.
+        "keeps": {},  # {option id: option ids still open after trying it, or [NONE]}
+        "futures": [new_future(n) for n in (("顺风", "和现在差不多", "逆风") if zh else ("Tailwind", "Much like now", "Headwind"))],
+        "outcomes": {},  # {future id: {option id: 1..5}}
+        "weights_later": {},  # {criterion id: 1..5}, as the person ten years on would set them
+        "changes_me": [],  # option ids that may change what the person cares about
+        "scores_again": {},  # a second, blind round of scores
     }
 
 
@@ -98,6 +112,17 @@ def score(doc: dict, oid: str, cid: str) -> int | None:
     return doc["scores"].get(oid, {}).get(cid)
 
 
+def second_round_done(doc: dict) -> bool:
+    opts, again = named_options(doc), doc["scores_again"]
+    return bool(opts and doc["criteria"]) and all(again.get(o["id"], {}).get(c["id"]) for o in opts for c in doc["criteria"])
+
+
+def mark(doc: dict, oid: str, cid: str) -> float:
+    """The score the analysis uses: the average of both rounds once there are two."""
+    first = doc["scores"][oid][cid]
+    return (first + doc["scores_again"][oid][cid]) / 2 if second_round_done(doc) else float(first)
+
+
 def _text(x: Any, cap: int = 4000) -> str:
     return x.strip()[:cap] if isinstance(x, str) else ""
 
@@ -106,6 +131,21 @@ def _scale(x: Any) -> int | None:
     if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x:
         return None
     return int(x) if 1 <= x <= 5 else None
+
+
+def _scale_in(x: Any, allowed: tuple) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x in allowed
+
+
+def _grid(raw: Any, rows: list[dict], cols: list[dict]) -> dict:
+    """Keep only valid 1-5 marks whose row and column still exist."""
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for a in rows:
+        row = raw.get(a["id"])
+        if isinstance(row, dict):
+            out[a["id"]] = {b["id"]: _scale(row.get(b["id"])) for b in cols if _scale(row.get(b["id"]))}
+    return out
 
 
 def _choice(x: Any, allowed: tuple, default: Any) -> Any:
@@ -149,6 +189,7 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         for k in ("reversibility", "severity", "likelihood"):
             item[k] = _scale(o.get(k))
         item["confidence"] = _choice(o.get("confidence"), CONFIDENCE, "some")
+        item["chance"] = o.get("chance") if _scale_in(o.get("chance"), CHANCES) else None
         breaks = o.get("breaks")
         item["breaks"] = [b for b in breaks if isinstance(b, str)] if isinstance(breaks, list) else []
         options.append(item)
@@ -168,14 +209,23 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
                 )
         doc["criteria"] = criteria
 
-    raw_scores = raw.get("scores") if isinstance(raw.get("scores"), dict) else {}
-    for o in doc["options"]:
-        row = raw_scores.get(o["id"])
-        if isinstance(row, dict):
-            doc["scores"][o["id"]] = {
-                c["id"]: _scale(row.get(c["id"])) for c in doc["criteria"] if _scale(row.get(c["id"]))
-            }
+    doc["scores"] = _grid(raw.get("scores"), doc["options"], doc["criteria"])
+    doc["scores_again"] = _grid(raw.get("scores_again"), doc["options"], doc["criteria"])
     ids = {o["id"] for o in doc["options"]}
+
+    if isinstance(raw.get("futures"), list):
+        named = [f for f in raw["futures"][:3] if isinstance(f, dict)]
+        if len(named) == 3:
+            doc["futures"] = [{"id": _ident(f.get("id"), seen), "name": _text(f.get("name"), 30)} for f in named]
+    doc["outcomes"] = _grid(raw.get("outcomes"), doc["futures"], doc["options"])
+    later = raw.get("weights_later") if isinstance(raw.get("weights_later"), dict) else {}
+    doc["weights_later"] = {c["id"]: _scale(later.get(c["id"])) for c in doc["criteria"] if _scale(later.get(c["id"]))}
+    keeps = raw.get("keeps") if isinstance(raw.get("keeps"), dict) else {}
+    for oid in ids & set(keeps):
+        if isinstance(keeps[oid], list):
+            doc["keeps"][oid] = [x for x in keeps[oid] if isinstance(x, str) and (x == NONE or x in ids - {oid})]
+    if isinstance(raw.get("changes_me"), list):
+        doc["changes_me"] = [x for x in raw["changes_me"] if isinstance(x, str) and (x == NONE or x in ids)]
     doc["gut"] = raw.get("gut") if isinstance(raw.get("gut"), str) and raw.get("gut") in ids else None
 
     if isinstance(raw.get("reviews"), list):
