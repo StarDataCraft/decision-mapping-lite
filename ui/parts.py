@@ -28,7 +28,7 @@ _CONTOURS = quote(
 
 
 CSS = f"""<style>
-.stMainBlockContainer{{max-width:46rem;padding-top:1.25rem;padding-bottom:5rem}}
+.stMainBlockContainer{{max-width:46rem;padding-top:3.5rem;padding-bottom:5rem}}
 [data-testid="stHeader"]{{background:transparent}}
 h1,h2,h3{{letter-spacing:0!important}}
 [data-testid="stHeading"] h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.35rem;line-height:1.45;padding:1rem 0 .25rem}}
