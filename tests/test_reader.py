@@ -46,6 +46,7 @@ def test_chinese_quotes_are_tidied_and_english_left_alone():
 def test_does_not_hand_back_what_they_already_plan():
     for text in ("找个周三，下班后坐车回家吃顿饭；地点：下班后直接坐车回老家，时间约晚上七点左右", "周三下班后坐车回家吃饭"):
         assert reader.parse(reply(item("step", text=text)), HOME)[1] == []
+    assert reader.parse(reply(item("step", text="选一天去父母家。", quote="下班后坐车回家吃顿饭")), HOME)[1] == []
     assert reader.parse(reply(item("step", text="周六上午去那个城市，骑车走一遍上班的路。")), HOME)[1]
 
 
@@ -159,6 +160,7 @@ def groq(monkeypatch):
         return answers.pop(0)
 
     monkeypatch.setattr(ui.ai.requests, "post", post)
+    monkeypatch.setattr(ui.ai, "time", types.SimpleNamespace(sleep=lambda s: None))
     ui.ai._meter().update(day="", used=0)
     return calls, answers
 
@@ -175,18 +177,18 @@ def test_nothing_is_sent_until_asked_and_second_model_steps_in(groq, capsys):
     at = start()
     click(at, "ex_home")
     assert calls == []
-    answers += [Fake(429), Fake(200, reply(item(), item("step", text="周五晚上问问对象，搬过去最舍不得什么。")))]
+    answers += [Fake(429), Fake(429), Fake(429), Fake(200, reply(item(), item("step", text="周五晚上问问对象，搬过去最舍不得什么。")))]
     click(at, "read_result")
-    assert [c["json"]["model"] for c in calls] == ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+    assert [c["json"]["model"] for c in calls] == ["qwen/qwen3.8-27b"] * 3 + ["openai/gpt-oss-120b"]
     assert any("GPT-OSS" in c.value for c in at.caption)
     click(at, "keep_result_1")
     assert doc(at)["added"] == ["周五晚上问问对象，搬过去最舍不得什么。"]
-    assert len(calls) == 2  # adding a step does not read again
+    assert len(calls) == 4  # adding a step does not read again
     log = capsys.readouterr().out
     assert "429" in log and "kept 2" in log and "鱼" not in log
 
 
-@pytest.mark.parametrize("answers_,state", [([429, 429], "busy"), ([401, 500], "down")])
+@pytest.mark.parametrize("answers_,state", [([429] * 6, "busy"), ([401, 500], "down")])
 def test_failures_are_explained(groq, answers_, state):
     groq[1].extend(Fake(c) for c in answers_)
     at = start()
@@ -205,7 +207,7 @@ def test_waits_a_moment_when_the_allowance_frees_soon(groq, monkeypatch):
     at = start()
     click(at, "ex_home")
     click(at, "read_result")
-    assert {c["json"]["model"] for c in calls} == {"qwen/qwen3.8-27b"} and slept == [3.5]
+    assert {c["json"]["model"] for c in calls} == {"qwen/qwen3.8-27b"} and slept == [3.0]
     assert any("Qwen" in c.value for c in at.caption)
 
 

@@ -23,7 +23,7 @@ URL = os.environ.get("READER_URL") or "https://api.groq.com/openai/v1/chat/compl
 # and much of the free daily tokens. It is a preview model, so a second stands by on the same key.
 MODELS = (
     ("qwen/qwen3.8-27b", {"reasoning_effort": "none"}),
-    ("openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False, "response_format": {"type": "json_object"}}),
+    ("openai/gpt-oss-120b", {"reasoning_effort": "medium", "include_reasoning": False, "response_format": {"type": "json_object"}}),
 )
 NAMES = {"qwen/qwen3.8-27b": "Qwen3.8", "openai/gpt-oss-120b": "GPT-OSS"}
 MAX_WAIT = 12  # seconds
@@ -56,25 +56,25 @@ def _take_turn() -> bool:
 
 
 def _post(model: str, extra: dict, messages: list[dict], key: str) -> requests.Response:
-    """One request. If the per-minute allowance is used up but frees soon, wait and try once more."""
-    for last in (False, True):
+    """One request, tried again after a short wait when the service is full or the minute's allowance frees soon."""
+    for pause in (1.5, 4, None):
         res = requests.post(
             URL,
             headers={"Authorization": f"Bearer {key}"},
-            json={"model": model, "messages": messages, "temperature": 0.6, "max_completion_tokens": 1800, **extra},
+            json={"model": model, "messages": messages, "temperature": 0.6, "max_completion_tokens": 2400, **extra},
             timeout=40,
         )
         if res.status_code != 429:
             return res
         try:
             wait = float(res.headers.get("retry-after", ""))
-        except ValueError:
-            wait = -1
+        except ValueError:  # no time given: the model is crowded, not our allowance
+            wait = pause or 0
         left = {k: res.headers.get(f"x-ratelimit-remaining-{k}") for k in ("requests", "tokens")}
         print(f"reader: {model} 429 retry-after {wait:g} left {left}", flush=True)
-        if last or not 0 <= wait <= MAX_WAIT:
+        if pause is None or not 0 <= wait <= MAX_WAIT:
             return res
-        time.sleep(wait + 0.5)
+        time.sleep(wait)
     return res
 
 
