@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 from datetime import datetime, timezone
 
 import requests
@@ -18,12 +19,14 @@ from ui import parts
 from ui.state import T, go, ss
 
 URL = os.environ.get("READER_URL") or "https://api.groq.com/openai/v1/chat/completions"  # the override is for tests
-# The first is best at Chinese. It is a preview model, so a second stands by on the same key.
+# The first is best at Chinese. Strict JSON mode makes it fail now and then, so it is only asked for JSON in words.
+# It is a preview model, so a second stands by on the same key.
 MODELS = (
     ("qwen/qwen3.8-27b", {"reasoning_effort": "low", "reasoning_format": "hidden"}),
-    ("openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False}),
+    ("openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False, "response_format": {"type": "json_object"}}),
 )
 NAMES = {"qwen/qwen3.8-27b": "Qwen3.8", "openai/gpt-oss-120b": "GPT-OSS"}
+MAX_WAIT = 12  # seconds
 PER_VISIT = 5
 PER_DAY = 180  # the free plan allows 100 a day for each model
 
@@ -52,29 +55,52 @@ def _take_turn() -> bool:
         return True
 
 
+def _post(model: str, extra: dict, messages: list[dict], key: str) -> requests.Response:
+    """One request. If the per-minute allowance is used up but frees soon, wait and try once more."""
+    for last in (False, True):
+        res = requests.post(
+            URL,
+            headers={"Authorization": f"Bearer {key}"},
+            json={"model": model, "messages": messages, "temperature": 0.6, "max_completion_tokens": 1800, **extra},
+            timeout=40,
+        )
+        if res.status_code != 429:
+            return res
+        try:
+            wait = float(res.headers.get("retry-after", ""))
+        except ValueError:
+            wait = -1
+        left = {k: res.headers.get(f"x-ratelimit-remaining-{k}") for k in ("requests", "tokens")}
+        print(f"reader: {model} 429 retry-after {wait:g} left {left}", flush=True)
+        if last or not 0 <= wait <= MAX_WAIT:
+            return res
+        time.sleep(wait + 0.5)
+    return res
+
+
+def _why(e: Exception) -> str:
+    """The service's short error code. Its message can repeat what was written, so that is never used."""
+    res = getattr(e, "response", None)
+    try:
+        return f"{res.status_code} {str(res.json()['error'].get('code', ''))[:40]}"
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return str(getattr(res, "status_code", ""))
+
+
 def _ask(doc: dict, lang: str, key: str) -> tuple[str, list[dict], str]:
     """("ok" | "care" | "busy" | "down", items, model). Logs model, status and counts, never what was written."""
     busy = False
     for model, extra in MODELS:
         dropped: list[str] = []
         try:
-            res = requests.post(
-                URL,
-                headers={"Authorization": f"Bearer {key}"},
-                json={
-                    "model": model, "messages": reader.messages(doc, lang), "temperature": 0.6,
-                    "max_completion_tokens": 2400, "response_format": {"type": "json_object"}, **extra,
-                },
-                timeout=40,
-            )
+            res = _post(model, extra, reader.messages(doc, lang), key)
             if res.status_code == 429:
-                print(f"reader: {model} 429", flush=True)
                 busy = True
                 continue
             res.raise_for_status()
             care, items = reader.parse(res.json()["choices"][0]["message"]["content"], doc, dropped)
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, RecursionError) as e:
-            print(f"reader: {model} {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}", flush=True)
+            print(f"reader: {model} {type(e).__name__} {_why(e)}", flush=True)
             continue
         print(f"reader: {model} kept {len(items)} dropped {' '.join(dropped) or 0}", flush=True)
         if care:
