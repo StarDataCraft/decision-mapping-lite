@@ -111,8 +111,8 @@ _SORT_ZH = """有人写下了一件正在纠结的事。你帮他把这团事理
 - paths：除了照旧，他能走的路，1 到 3 条，每条一个短名，不超过 12 个字。他提到的都要有。可以补一条他没提到的、中间的路
 - matters：这件事里他在意的东西，3 到 5 样，每样不超过 8 个字，说成日子里有或没有的东西，比如“晚上有人说话”“不用半夜加班”
 - who：这件事牵扯到谁，照他的叫法，从他的角度写，比如“爸妈”“男朋友”。没有就写 ""
-- ask：只问一个问题。他答了，这件事会清楚很多。要具体到他写的情形，换个人就用不上。不问“你真正想要什么”这种大问题
-- first：今天或明天就能做的一件很小的事，说清楚做什么。它不改变任何结果，只让他看得更清楚。不要教他试探谁、考验谁、话里有话
+- ask：只问一个问题。他答了，这件事会清楚很多。要具体到他写的情形，换个人就用不上。问他能用事实回答的：什么时候开始的、说过没有、对方怎么答的、上一次是哪天、差多少。不问哪个更重要、哪种更难受，不问“你真正想要什么”
+- first：今天或明天就能做的一件很小的事，他一个人就能做完，说清楚做什么：写下一句话、记一个时间、算一个数、查一件事、约一个时间。它不改变任何结果，只让他看得更清楚。不要教他试探谁、看谁的反应
 
 规则：
 - 先看清楚谁说了什么、谁主张什么、谁不愿意，别弄反。
@@ -140,8 +140,8 @@ Give:
 - paths: 1 to 3 ways they could go besides carrying on, each a short name under 6 words. Include every one they mention. You may add one in between that they did not mention
 - matters: 3 to 5 things they care about here, each under 5 words, as something their days have or lack, such as "someone to talk to at night"
 - who: who else this touches, as they would call them, such as "my parents". If no one, use ""
-- ask: one question only. Answering it would make this much clearer. Tie it to what they wrote so that it would not fit anyone else. No big questions like "what do you really want"
-- first: one very small thing to do today or tomorrow. It changes nothing yet, it only helps them see better. Never suggest testing someone, setting a trap or dropping hints
+- ask: one question only. Answering it would make this much clearer. Tie it to what they wrote so that it would not fit anyone else. Ask for facts they can answer: when it began, whether they have said it, what the other person replied, when it last happened, how much is missing. Do not ask which matters more or feels worse, or "what do you really want"
+- first: one very small thing to do today or tomorrow that they can finish alone: write down a line, note a time, work out a sum, look something up, set a time to talk. It changes nothing yet, it only helps them see better. Never suggest testing someone or watching how they react
 
 Rules:
 - First get straight who said what, who wants what and who does not want it. Do not mix them up.
@@ -341,6 +341,9 @@ def sort_messages(doc: dict, lang: str) -> list[dict]:
     return [{"role": "system", "content": _SORT_ZH if zh else _SORT_EN}, {"role": "user", "content": "\n\n".join(said)}]
 
 
+_TESTING = re.compile(r"看看?(?:他|她|对方|他们|她们|老公|老婆|爸|妈).{0,6}(?:反应|怎么说|会不会)|试探|\b(?:see|watch|notice) how (?:he|she|they) reacts?\b", re.I)
+
+
 def _names(x, most: int, size: int) -> list[str]:
     out: list[str] = []
     for s in x if isinstance(x, list) else []:
@@ -371,7 +374,7 @@ def parse_sort(raw: str, doc: dict) -> tuple[bool, dict]:
     got = {
         "heard": line("heard", 240), "kind": data.get("kind") if data.get("kind") in KIND else None,
         "stay": stay, "paths": paths, "matters": _names(data.get("matters"), 5, 40),
-        "who": line("who", 40), "ask": line("ask", 200), "first": line("first", 200),
+        "who": line("who", 40), "ask": line("ask", 200), "first": "" if _TESTING.search(str(data.get("first"))) else line("first", 200),
     }
     if not got["heard"] or len(paths) + bool(stay) < 2:
         raise ValueError("too thin")
