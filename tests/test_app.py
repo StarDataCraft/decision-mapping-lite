@@ -325,3 +325,101 @@ def test_a_talk_is_noted_without_choosing_a_path():
     at.session_state[f"rv_c{g}"], at.session_state[f"rv_s{g}"] = "no", "yes"
     at.run()
     assert any("老样子" in x.value for x in at.info)
+
+
+# ---------- keeping what people wrote ----------
+
+
+def say(at, text):
+    at.text_area[0].set_value(text).run()
+    return at
+
+
+def words(at):
+    out = [x.value for kind in (at.markdown, at.caption, at.subheader, at.info, at.success, at.title) for x in kind]
+    return " ".join([*out, *(b.label for b in at.button), *(e.label for e in at.expander)])
+
+
+@pytest.mark.parametrize("script", ["app.py", "app_en.py"])
+def test_no_page_talks_about_files_to_people(script):
+    at = start(script)
+    click(at, "ex_home")
+    for view, steps in (("map", 4), ("try", 1), ("review", 1), ("small", 1), ("signals", 1), ("how", 1)):
+        for step in range(1, steps + 1):
+            at.session_state["view"], at.session_state["step"] = view, step
+            at.run()
+            for bad in ("json", "JSON", "Markdown", "存档", "saved file"):
+                assert bad not in words(at), (view, step, bad)
+            if view != "how":
+                assert not at.get("file_uploader")
+
+
+def test_nothing_about_keeping_until_there_is_something_to_keep():
+    at = start()
+    keys = {b.key for b in at.button}
+    assert not keys & {"remember_yes", "no_remember", "forget"}
+    say(at, "要不要养猫")
+    click(at, "no_remember")
+    assert "no_remember" not in {b.key for b in at.button}
+    click(at, "remember_yes")
+    assert at.session_state["remember"]
+    click(at, "forget")
+    assert not at.session_state["remember"]
+
+
+def test_an_example_does_not_replace_what_they_wrote():
+    at = say(start(), "要不要养猫")
+    click(at, "ex_home")
+    assert [d["decision"] for d in at.session_state["past"]] == ["要不要养猫"]
+    click(at, "restart")  # the example itself is not worth keeping
+    assert len(at.session_state["past"]) == 1
+    click(at, "past_0")
+    assert doc(at)["decision"] == "要不要养猫" and at.session_state["past"] == []
+
+
+def test_two_things_can_be_kept_and_switched_between():
+    at = say(start(), "要不要养猫")
+    at.session_state["step"] = 4
+    d = doc(at)
+    d["options"][1]["name"] = "养"
+    at.run()
+    click(at, "set_aside")
+    say(at, "要不要搬家")
+    at.session_state["view"] = "review"
+    at.run()
+    click(at, "past_0")
+    assert doc(at)["decision"] == "要不要养猫" and [x["decision"] for x in at.session_state["past"]] == ["要不要搬家"]
+
+
+def test_changing_language_keeps_something_opened_again():
+    at = say(start(), "要不要养猫")
+    click(at, "ex_home")
+    click(at, "restart")
+    click(at, "past_0")
+    at.segmented_control(key="lang_pick").set_value("en").run()
+    assert at.session_state["lang"] == "en" and doc(at)["decision"] == "要不要养猫"
+
+
+def test_what_the_browser_kept_comes_back(monkeypatch):
+    """Old saves had no list of earlier things; new ones do. Broken ones must not break the page."""
+    import json
+
+    from core import examples
+    from ui import store
+
+    class SS(dict):
+        __getattr__ = dict.get
+        __setattr__ = dict.__setitem__
+
+    for raw, decision, past in (
+        (json.dumps(examples.load("home", "zh")), True, 0),
+        (json.dumps(examples.load("home", "zh") | {"past": [examples.load("phd", "zh"), 5, None]}), True, 1),
+        ("{broken", False, None),
+    ):
+        ss, opened = SS(lang="zh"), []
+        monkeypatch.setattr(store, "ss", ss)
+        monkeypatch.setattr(store, "resume", opened.append)
+        store.restore(raw)
+        assert bool(opened) is decision
+        if past is not None:
+            assert len(ss.past) == past and ss.remember

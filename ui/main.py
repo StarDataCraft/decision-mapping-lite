@@ -11,7 +11,7 @@ from core import examples, panel, playbook, reader, report, schools
 from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, all_alike, analyze, differences, missing, signal_gaps, triggers
 from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, MIDDLE, NONE, OUTSIDE, PICKS, blank, limits, named_options, new_criterion, new_option, normalize
 from ui import ai, parts, store
-from ui.state import STEPS, T, bind, go, init, load, set_lang, ss, unbind
+from ui.state import STEPS, T, bind, go, init, load, own, resume, set_aside, set_lang, ss, unbind
 
 esc = report.md_escape
 
@@ -22,6 +22,14 @@ def today() -> date:
         return (datetime.now(timezone.utc) - timedelta(minutes=st.context.timezone_offset or 0)).date()
     except Exception:
         return date.today()
+
+
+def _address() -> str:
+    """Where this page lives, without the frame the host puts it in."""
+    try:
+        return (st.context.url or "").split("/~/")[0].split("?")[0]
+    except Exception:
+        return ""
 
 
 def run(default_lang: str = "zh") -> None:
@@ -47,15 +55,19 @@ def run(default_lang: str = "zh") -> None:
             label_visibility="collapsed", on_change=set_lang,
         )
 
+    if ss.pop("welcome_back", False):
+        st.info(T(f"你回来了。上次在想：{esc(_title(ss.doc))}", f"Welcome back. Last time you were thinking about: {esc(_title(ss.doc))}"))
     {"map": page_map, "try": page_try, "stress": page_stress, "panel": page_panel, "review": page_review, "how": page_how, "signals": page_signals, "small": page_small}[ss.view]()
 
+    if ss.view in (*main, "small"):
+        store.offer()
     st.divider()
     if ss.view != "how":
-        st.button(T("结果是怎么算的，依据是什么", "How this works, and the research behind it"), on_click=_show, args=("how",), type="tertiary", key="to_how")
+        st.button(T("这里是怎么回事，依据是什么", "How this works, and the research behind it"), on_click=_show, args=("how",), type="tertiary", key="to_how")
     if ss.get("remember"):
         kept = T(
-            "你写的内容记在这台设备的浏览器里，用同一台设备的人也能看到。服务器处理完就丢，不保存。",
-            "What you write is kept in this device's browser, where anyone using the device can see it. The server handles it and keeps nothing.",
+            "你写的内容记在这台设备的浏览器里，服务器不保存。",
+            "What you write is kept in this device's browser. The server keeps nothing.",
         )
     else:
         kept = T(
@@ -106,9 +118,11 @@ def page_map() -> None:
                 T("自己往下写", "Carry on by myself") if onward == "quiet" else T(f"下一步：{names[ss.step]}", f"Next: {names[ss.step]}"),
                 type="secondary" if onward == "quiet" else "primary", on_click=go, args=(ss.step + 1,), key="next",
             )
+    if ss.step == 1 and not own():
+        _past_list()
 
 
-def _read_upload(key: str, step: int) -> None:
+def _read_upload(key: str) -> None:
     f = ss.get(key)
     if f is None:
         return
@@ -118,26 +132,71 @@ def _read_upload(key: str, step: int) -> None:
         ss.upload_error = True
         return
     ss.upload_error = False
-    load(doc, step)
+    set_aside()
+    resume(doc)
+    ss.welcome_back = True
 
 
-def _uploader(key: str, step: int, label: str) -> None:
+def _move_device() -> None:
+    """The only place with files in it: carrying what is written to another phone or computer."""
+    st.markdown(T("**第一步**　在现在这台上，带走一份，发给自己。", "**First**, on this device, take a copy and send it to yourself."))
+    st.download_button(
+        T("带走一份", "Take a copy"), json.dumps(ss.doc, ensure_ascii=False, indent=2).encode("utf-8"), f"decision_{today():%Y%m%d}.json",
+        "application/octet-stream", on_click="ignore", key="take_copy", disabled=not own(),
+    )
+    st.markdown(T("**第二步**　在另一台上，打开这个网页，点最底下的「这里是怎么回事」，也翻到这里，选那份文件。", "**Then**, on the other one, open this page, press “How this works” at the bottom, come to this same place and choose that file."))
     # The generation in the key clears the box once a file has loaded.
-    k = f"{key}{ss.gen}"
-    st.file_uploader(label, type="json", key=k, on_change=_read_upload, args=(k, step), max_upload_size=2)
+    k = f"up_copy{ss.gen}"
+    st.file_uploader(T("打开带来的那份", "Open the copy"), key=k, on_change=_read_upload, args=(k,), max_upload_size=2)
     if ss.get("upload_error"):
         st.error(
             T(
-                "这个文件打不开。请选之前从这里下载的 .json 存档。",
-                "That file could not be opened. Choose a .json file you downloaded from here.",
+                "这份打不开。请选在另一台上点「带走一份」得到的那个文件。",
+                "That one could not be opened. Choose the file you got from “Take a copy” on the other device.",
             )
         )
 
 
+def _open_example(k: str) -> None:
+    set_aside()
+    load(examples.load(k, ss.lang), STEPS, k)
+
+
+def _title(doc: dict) -> str:
+    text = " ".join(doc["decision"].split()) or T("、", ", ").join(o["name"].strip() for o in named_options(doc))
+    return text if len(text) <= 26 else text[:25] + "…"
+
+
+def _open_past(n: int) -> None:
+    past = ss.past
+    doc = past.pop(n)
+    set_aside()
+    resume(doc)
+    ss.welcome_back = True
+
+
+def _past_list() -> None:
+    """Other things they have been turning over. One tap opens one where it was left."""
+    past = ss.get("past", [])
+    if not past:
+        return
+    st.subheader(T("以前想过的事", "Things you were thinking about before"))
+    for n, x in enumerate(past):
+        st.button(esc(_title(x)), on_click=_open_past, args=(n,), key=f"past_{n}", width="stretch")
+
+
+def _new_one() -> None:
+    """Start on something else. What is here stays within reach unless they say to drop it."""
+    with st.popover(T("说件新的事", "Something new")):
+        if own():
+            st.button(T("这件先放着，说件新的", "Keep this for later and start another"), on_click=_restart, args=(True,), key="set_aside")
+            st.button(T("这件不要了，说件新的", "Drop this and start another"), on_click=_restart, key="restart")
+        else:
+            st.button(T("说件新的", "Start another"), on_click=_restart, key="restart")
+
+
 def step_question() -> str | None:
     """Returns "own" when this step draws its own way forward, "quiet" when the plain one should step back."""
-    if ss.pop("welcome_back", False):
-        st.info(T("接着上次写的继续。", "Picking up where you left off."))
     st.subheader(T("你在纠结什么？", "What are you stuck on?"))
     bind(
         st.text_area, T("像跟朋友说话那样，想到什么写什么", "Write it the way you would tell a friend, whatever comes to mind"), "decision", height=130,
@@ -148,9 +207,7 @@ def step_question() -> str | None:
     with st.expander(T("还不想写？先看看别人的", "Not ready to write? Look at someone else's")):
         with st.container(horizontal=True):
             for k, v in examples.TITLES.items():
-                st.button(T(*v), key=f"ex_{k}", on_click=lambda k=k: load(examples.load(k, ss.lang), STEPS, k))
-    with st.expander(T("接着上次的存档继续", "Continue from a saved file")):
-        _uploader("up_map", 1, T("选择你下载过的 .json 存档", "Choose a .json file you downloaded"))
+                st.button(T(*v), key=f"ex_{k}", on_click=_open_example, args=(k,))
     return "quiet" if ai.ready() else None
 
 
@@ -458,12 +515,10 @@ def page_signals() -> None:
     st.button(T("写好了，回到结果", "Done, back to the result"), type="primary", on_click=_show, args=("map", STEPS), key="signals_done")
 
 
-def _save_file() -> bytes:
-    return json.dumps(ss.doc, ensure_ascii=False, indent=2).encode("utf-8")
-
-
-def _restart() -> None:
-    ss.remember, ss.store_clear = False, True
+def _restart(keep: bool = False) -> None:
+    if keep:
+        set_aside()
+    ss.view = "map"
     load(blank(ss.lang))
 
 
@@ -526,7 +581,7 @@ def step_result() -> None:
         if trying and kind != "small":
             st.button(T("开始试着过", "Start living it") if lived else T("每天记一句", "Note a line a day"), type="primary", on_click=_show, args=("try",), key="to_try")
         st.download_button(
-            T("加到日历", "Add to calendar"), report.to_ics(steps, doc["decision"]).encode(), "decision_plan.ics", "text/calendar",
+            T("加到日历", "Add to calendar"), report.to_ics(steps, doc["decision"], _address()).encode(), "decision_plan.ics", "text/calendar",
             on_click="ignore", icon=":material/event:", key="dl_ics",
         )
     if trying and kind != "small":
@@ -543,22 +598,14 @@ def step_result() -> None:
     if st.toggle(T("看地图和分数", "Show the map and scores"), key="show_map"):
         _numbers(doc, r)
 
-    st.subheader(T("留着它", "Keep it"))
-    store.toggle(
-        "remember_result", T("记在这台设备上", "Remember on this device"),
-        T("下次打开会接着今天的继续。别人也用这台设备的话，别开。", "Next time you can carry on from here. Leave it off if others use this device."),
-    )
     memo = report.blocks(doc, r, ss.lang, now)
-    stamp = now.strftime("%Y%m%d")
-    with st.container(horizontal=True):
-        st.download_button(T("下载存档", "Save a file"), _save_file(), f"decision_{stamp}.json", "application/json", on_click="ignore", key="dl_json")
-        st.download_button(T("备忘录（可打印）", "Memo (printable)"), report.to_html(memo, ss.lang).encode(), f"decision_memo_{stamp}.html", "text/html", on_click="ignore", key="dl_html")
-        st.download_button(T("备忘录（Markdown）", "Memo (Markdown)"), report.to_markdown(memo).encode(), f"decision_memo_{stamp}.md", "text/markdown", on_click="ignore", key="dl_md")
     with st.container(horizontal=True):
         st.button(T("回去改", "Go back and change things"), on_click=go, args=(3,), key="to_scores")
-        with st.popover(T("重新开始", "Start over")):
-            st.markdown(T("现在写的内容会清空，包括记在这台设备上的。", "Everything you wrote will be cleared, including what is kept on this device."))
-            st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart, key="restart")
+        st.download_button(
+            T("存成一页纸", "Save as a page"), report.to_html(memo, ss.lang).encode(), f"decision_{now:%Y%m%d}.html", "text/html", on_click="ignore", key="dl_html",
+            help=T("可以打印，也可以发给在乎你的人看", "You can print it, or send it to someone who cares about you"),
+        )
+        _new_one()
 
 
 def _numbers(doc: dict, r: Result) -> None:
@@ -643,9 +690,7 @@ def page_small() -> None:
             parts.bullet_list(doc["added"])
     with st.container(horizontal=True):
         st.button(T("其实没那么小，细细比一比", "It is not that small, compare properly"), on_click=_not_small, key="not_small")
-        with st.popover(T("换一件事", "Another question")):
-            st.markdown(T("现在写的内容会清空。", "What you wrote will be cleared."))
-            st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart_from, key="small_restart")
+        _new_one()
 
 
 def labels_plain(opts: list[dict], oid: str) -> str:
@@ -662,11 +707,6 @@ def _not_small() -> None:
     ss.doc["kind"] = None
     unbind("kind")
     _show("map", 2)
-
-
-def _restart_from() -> None:
-    ss.view = "map"
-    _restart()
 
 
 # ---------- living it ----------
@@ -710,8 +750,6 @@ def page_try() -> None:
     doc, g = ss.doc, ss.gen
     r = analyze(doc)
     o = _trying(doc, r)
-    if ss.pop("welcome_back", False):
-        st.info(T("你回来了，接着记今天。", "Welcome back. Carry on with today."))
     kind = doc["kind"]
     st.subheader(
         {
@@ -752,13 +790,8 @@ def page_try() -> None:
     )
     st.button(T("记下今天", "Save today"), type="primary", disabled=not (feel and (kind == "talk" or ss.get(f"day_path{g}"))), on_click=_log_day, key="log_day")
     if ss.pop("day_logged", False):
-        later = "" if ss.get("remember") else T("想明天接着记，打开下面的开关，或者下载存档。", " To carry on tomorrow, turn on the switch below or save a file.")
+        later = "" if ss.get("remember") else T("想明天接着记，点页面下方的「帮我记住」。", " To carry on tomorrow, press “Remember it” further down.")
         st.success(T("记下了。", "Saved.") + later)
-
-    store.toggle(
-        "remember_try", T("记在这台设备上", "Remember on this device"),
-        T("明天打开，会直接回到这里。别人也用这台设备的话，别开。", "Tomorrow it opens right here. Leave it off if others use this device."),
-    )
 
     if doc["days"]:
         st.subheader(T("这些天", "These days"))
@@ -779,7 +812,6 @@ def page_try() -> None:
         ai.section("try")
         with st.container(horizontal=True):
             st.button(T("够了，回头看看", "That is enough, look back"), on_click=_show, args=("review",), key="to_review")
-            st.download_button(T("下载存档", "Save a file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json", on_click="ignore", key="dl_try")
 
 
 # ---------- review ----------
@@ -809,8 +841,9 @@ def page_review() -> None:
     r = analyze(doc)
     st.subheader(T('过了这些天，你怎么想？', 'After these days, what do you think?'))
     if _trying(doc, r) is None:
-        st.markdown(T('打开当时的存档，看看你写过什么，再看看后来真实发生了什么。', 'Open the file you saved, see what you wrote then, and set it beside what really happened.'))
-        _uploader("up_review", STEPS, T("选择你的 .json 存档", "Choose your .json file"))
+        st.markdown(T("这里用来对照：当初想的，和后来真过起来的。先说说你在纠结什么，试着过几天，再回来。", "This is where you set what you imagined beside how it really went. Say what you are stuck on, live with it for a few days, then come back."))
+        st.button(T("去说说", "Say it"), on_click=_show, args=("map", 1), type="primary", key="review_fix")
+        _past_list()
         return
 
     o = _trying(doc, r)
@@ -829,8 +862,6 @@ def page_review() -> None:
         lines = [d["note"] for d in doc["days"] if d["path"] == o["id"] and d["note"]][-5:]
         if lines:
             parts.bullet_list(lines)
-    with st.expander(T("换一个存档", "Open a different file")):
-        _uploader("up_review", STEPS, T("选择你的 .json 存档", "Choose your .json file"))
 
     yn = {"yes": T("出现了", "Yes"), "partly": T("部分", "Partly"), "no": T("没有", "No")}
     st.markdown(f"**{T('你说过，这样说明适合', 'You said this would show it suits you')}**  \n{esc(o['commit']) or T('（当时没有写）', '(None written)')}")
@@ -890,39 +921,20 @@ def page_review() -> None:
         st.subheader(T('以前的回看', 'Earlier looks back'))
         parts.bullet_list([report.review_line(x, ss.lang) for x in doc["reviews"]])
         if ss.pop("review_saved", False):
-            st.success(T("已记下。下载新存档，这条记录才会留下来。", "Recorded. Download the new file to keep it."))
+            st.success(T("记下了。", "Recorded.") + ("" if ss.get("remember") else T("想以后还看得到，点页面下方的「帮我记住」。", " To see it again later, press “Remember it” further down.")))
         with st.container(horizontal=True):
-            st.download_button(
-                T("下载新存档", "Download the new file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json",
-                on_click="ignore", key="dl_review",
-            )
             st.button(T('带着这些，再比一次', 'Compare again with what you know now'), on_click=_show, args=("map", 3), key="rv_again")
 
     _calibration()
+    _past_list()
 
 
 def _calibration() -> None:
-    """Forecasts against outcomes, across this file and any older ones the person adds."""
-    st.subheader(T("你的预测准不准？", "How good are your forecasts?"))
-    st.caption(
-        T('你估过可能性。把以前的存档也放进来，次数越多越看得清。', 'You gave a chance each time. Add older files too: the more there are, the clearer the picture.')
-    )
-    files = st.file_uploader(
-        T("其他存档（可多选）", "Other files (choose several)"), type="json", accept_multiple_files=True, key=f"cal{ss.gen}", max_upload_size=2,
-    )
-    docs, bad = {json.dumps(ss.doc["reviews"], sort_keys=True): ss.doc["reviews"]}, 0
-    for f in files or []:
-        try:
-            old = normalize(json.loads(f.getvalue().decode("utf-8-sig")), ss.lang)["reviews"]
-            docs[json.dumps(old, sort_keys=True)] = old  # the same history twice counts once
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            bad += 1
-    if bad:
-        st.error(T(f"有 {bad} 个文件打不开，已跳过。", f"{bad} could not be opened and were skipped."))
-    got = report.calibration([x for v in docs.values() for x in v])
-    if not got:
-        st.markdown(T('还没有可以对照的。在「到时候看什么」里估一个可能性，回头看时就会出现在这里。', 'Nothing to check yet. Give a chance under “What to look for” and it will show up here when you look back.'))
+    """Forecasts against outcomes, over everything they have looked back on."""
+    got = report.calibration([x for d in (ss.doc, *ss.get("past", [])) for x in d["reviews"]])
+    if not got:  # nothing to show, so nothing to explain
         return
+    st.subheader(T("你的预测准不准？", "How good are your forecasts?"))
     n, said, came = got
     st.markdown(
         T(
@@ -1073,8 +1085,8 @@ def _clear_again() -> None:
 def _test_again(doc: dict, r: Result) -> None:
     st.markdown(
         T(
-            "**同一个问题，你换个时间会给出不同的答案。** 先假设第一遍打错了，想想错在哪，再凭现在的判断重打一遍。最好隔一两天，用存档回来做。第一遍的分数先不给你看。",
-            "**Ask yourself the same thing at another time and the answer moves.** Assume your first round was wrong, think about why, then score again on what you believe now. Best done a day or two later, from your saved file. Your first scores stay hidden.",
+            "**同一个问题，你换个时间会给出不同的答案。** 先假设第一遍打错了，想想错在哪，再凭现在的判断重打一遍。最好隔一两天再回来做。第一遍的分数先不给你看。",
+            "**Ask yourself the same thing at another time and the answer moves.** Assume your first round was wrong, think about why, then score again on what you believe now. Best done a day or two later. Your first scores stay hidden.",
         )
     )
     opts = list(reversed(named_options(doc)))  # a different order, so the first round is harder to copy
@@ -1296,3 +1308,6 @@ These cut-offs are rules of thumb, not scientific constants.
         st.markdown(f"**{family[i]}**\n\n" + "\n".join(f"- **{a[i]}**  \n  {b[i]}" for a, b in items))
     st.subheader(T("哪些没有放进来，为什么", "What is left out, and why"))
     st.markdown("\n".join(f"- **{a[i]}**{T('：', ': ')}{b[i]}" for a, b in schools.LEFT_OUT))
+    st.subheader(T("换了手机或电脑，想接着写", "Carrying on from another phone or computer"))
+    with st.expander(T("怎么搬过去", "How to move it over")):
+        _move_device()

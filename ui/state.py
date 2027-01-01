@@ -12,7 +12,8 @@ from typing import Any
 import streamlit as st
 
 from core import examples
-from core.model import blank, clone
+from core.analysis import all_alike, analyze
+from core.model import blank, clone, named_options
 
 ss = st.session_state
 STEPS = 4
@@ -31,8 +32,34 @@ def T(zh: str, en: str) -> str:
     return zh if ss.lang == "zh" else en
 
 
-def load(doc: dict, step: int = 1, example: str | None = None) -> None:
+MAX_PAST = 12
+
+
+def own() -> bool:
+    """True once the page holds something of the person's, not a blank start or an example as it came."""
+    return bool(ss.get("resumed")) or ss.doc != ss.untouched
+
+
+def set_aside() -> None:
+    """Put what is on the page with the earlier ones, so that nothing the person wrote is overwritten."""
+    if own() and (ss.doc["decision"].strip() or ss.doc["days"] or len(named_options(ss.doc)) > 1):
+        ss.past = [ss.doc, *ss.get("past", [])][:MAX_PAST]
+
+
+def resume(doc: dict) -> None:
+    """Open something written earlier where it was left."""
+    load(doc, resumed=True)
+    r = analyze(doc)
+    ss.view = "map"
+    if doc["days"] or (r and r.target and not all_alike(doc) and doc["kind"] != "small"):
+        ss.view = "try"
+    elif doc["decision"]:
+        go(2)
+
+
+def load(doc: dict, step: int = 1, example: str | None = None, resumed: bool = False) -> None:
     ss.doc = doc
+    ss.resumed = resumed
     ss.untouched = clone(doc)
     ss.example = example
     ss.coin = None
@@ -51,7 +78,7 @@ def set_lang() -> None:
         return
     ss.lang = picked
     st.query_params["lang"] = picked
-    if ss.doc == ss.untouched:  # nothing typed yet, so the starting text can change language too
+    if not own():  # nothing typed yet, so the starting text can change language too
         step = ss.step
         load(examples.load(ss.example, picked) if ss.example else blank(picked), step, ss.example)
 
