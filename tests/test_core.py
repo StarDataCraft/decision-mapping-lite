@@ -6,7 +6,7 @@ import pytest
 from core import examples, playbook
 from core.analysis import analyze, missing, signal_gaps, triggers
 from core.model import NONE, blank, mark, new_criterion, new_option, normalize
-from core.report import blocks, brief, calibration, notes, plan, stress, to_html, to_ics, to_markdown, verdict, worth_thinking
+from core.report import blocks, brief, calibration, change_lines, gut_note, tried_line, plan, stress, to_html, to_ics, to_markdown, verdict, worth_thinking
 
 
 def make(marks, weights=(3, 3), **per_option):
@@ -184,7 +184,7 @@ def test_gut_note_changes_with_the_choice():
     doc = examples.load("phd", "zh")
     r = analyze(doc)
     doc["gut"] = r.lead.id
-    assert "指向同一条" in notes(doc, r, "zh")[0]
+    assert "选的也是" in gut_note(doc, r, "zh")
 
 
 def test_an_uncertain_path_with_a_way_back_goes_first():
@@ -285,3 +285,52 @@ def test_version_three_files_still_open():
         del raw[k]
     raw["version"] = 3
     assert analyze(normalize(raw)).verdict == "go"
+
+
+def test_changes_compare_with_life_now():
+    doc = make([[3, 3, 3], [5, 1, 3]], weights=(1, 5, 2), status_quo=[True, False])
+    a, b = (o["id"] for o in doc["options"])
+    assert change_lines(doc, b, "zh") == [("会变好", "c0"), ("会变差", "c1")]
+    assert change_lines(doc, a, "zh") == []
+    doc["options"][0]["status_quo"] = False  # nothing to compare with: say what there is plenty or little of
+    assert change_lines(doc, b, "zh") == [("够的", "c0"), ("不够的", "c1")]
+
+
+def test_lived_days_are_weighed_against_ordinary_ones():
+    doc = make([[3, 3], [4, 4]])
+    b = doc["options"][1]["id"]
+    assert tried_line(doc, b, "zh") == ""
+
+    def log(path, *feels):
+        doc["days"] += [{"date": "2027-01-01", "path": path, "feel": f, "note": ""} for f in feels]
+
+    log(b, 4, 5)
+    assert "再多过几天" in tried_line(doc, b, "zh")
+    log(b, 4)
+    assert "平常的日子" in tried_line(doc, b, "zh")
+    log("", 2, 3)
+    assert "更有力气" in tried_line(doc, b, "zh")
+    log("", 5, 5, 5, 5, 5, 5, 5, 5)
+    assert "差别不大" in tried_line(doc, b, "zh")
+    log(b, 1, 1, 1, 1, 1)
+    assert "更累" in tried_line(doc, b, "zh")
+    assert "试着过的日子" in to_markdown(blocks(doc, analyze(doc), "zh"))
+
+
+def test_damaged_diary_is_cleaned():
+    raw = {"decision": "d", "options": [{"id": "a", "name": "A"}], "days": [
+        {"date": "2027-01-01", "path": "a", "feel": 4, "note": "x"}, {"date": "2027-01-01", "path": "gone", "feel": 2},
+        {"date": "<b>", "feel": 3}, {"date": "2027-01-02", "feel": 9}, 5]}
+    assert [(d["path"], d["feel"], d["note"]) for d in normalize(raw)["days"]] == [("a", 4, "x"), ("", 2, "")]
+
+
+def test_plan_speaks_to_the_people_involved():
+    doc = examples.load("home", "zh")
+    steps = plan(doc, analyze(doc), "zh")
+    assert "爸妈和对象" in steps[0][1] and any("照「" in t for _, t in steps)
+
+
+def test_verdicts_talk_about_life_not_method():
+    for doc in CASES.values():
+        title, body = verdict(doc, analyze(doc), "zh")
+        assert not any(w in title + body for w in ("权重", "分数", "晃动", "%", "流派", "标准"))

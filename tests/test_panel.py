@@ -28,7 +28,7 @@ def test_every_seat_has_words(key, lang):
         assert all(schools.seat(s, lang)) and "{" not in schools.seat(s, lang)[2]
     assert schools.headline(p, lang) and p.kind in schools.KINDS
     assert sum(p.votes.values()) == p.cast
-    assert "流派会诊" in to_markdown(blocks(doc, r, "zh")) and to_html(blocks(doc, r, lang), lang)
+    assert "换个角度看" in to_markdown(blocks(doc, r, "zh")) and to_html(blocks(doc, r, lang), lang)
 
 
 def test_the_schools_can_disagree():

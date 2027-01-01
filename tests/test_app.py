@@ -34,7 +34,7 @@ def test_every_page_opens_in_both_languages(script, lang):
             at.session_state["step"] = step
             at.run()
             assert not at.exception
-    for view in ("stress", "panel", "review", "how"):
+    for view in ("try", "stress", "panel", "review", "how"):
         at.session_state["view"] = view
         at.run()
         assert not at.exception
@@ -52,14 +52,14 @@ def test_removing_a_path_removes_that_path():
     at = start()
     click(at, "next")
     click(at, "add_opt")
-    boxes = [t for t in at.text_input if t.label.startswith("路径")]
+    boxes = [t for t in at.text_input if t.label.startswith("第 ")]
     for t, name in zip(boxes, "ABCD"):
         t.set_value(name)
     at.run()
     second = doc(at)["options"][1]["id"]
     click(at, f"del_{second}")
     assert [o["name"] for o in doc(at)["options"]] == ["A", "C", "D"]
-    assert [t.value for t in at.text_input if t.label.startswith("路径")] == ["A", "C", "D"]
+    assert [t.value for t in at.text_input if t.label.startswith("第 ")] == ["A", "C", "D"]
 
 
 def test_starting_over_clears_everything():
@@ -185,3 +185,68 @@ def test_panel_opens_answers_and_points_back():
     at.run()
     assert not at.exception
     click(at, "to_how")
+
+
+def test_a_day_can_be_logged_and_removed():
+    at = start()
+    click(at, "ex_phd")
+    click(at, "to_try")
+    g, d = at.session_state["gen"], doc(at)
+    at.session_state[f"day_path{g}"] = d["options"][2]["id"]
+    at.session_state[f"day_feel{g}"] = 4
+    at.session_state[f"day_note{g}"] = "跑通了"
+    at.run()
+    click(at, "log_day")
+    assert doc(at)["days"][0]["feel"] == 4 and doc(at)["days"][0]["note"] == "跑通了"
+    assert at.session_state[f"day_feel{g}"] is None
+    click(at, "dd_0_1")
+    assert doc(at)["days"] == []
+
+
+def test_try_page_without_paths_points_back():
+    at = start()
+    at.session_state["view"] = "try"
+    at.run()
+    click(at, "try_fix")
+    assert at.session_state["view"] == "map"
+
+
+def test_map_and_scores_open_on_request():
+    at = start()
+    click(at, "ex_home")
+    at.toggle(key="show_map").set_value(True).run()
+    assert not at.exception
+
+
+def test_schools_open_on_request():
+    at = start()
+    click(at, "ex_home")
+    click(at, "to_panel")
+    at.toggle(key="show_schools").set_value(True).run()
+    assert not at.exception
+
+
+def test_back_retraces_nested_pages():
+    at = start()
+    click(at, "ex_home")
+    click(at, "to_panel")
+    click(at, "to_how")
+    click(at, "how_back")
+    assert at.session_state["view"] == "panel"
+    click(at, "how_back")
+    assert at.session_state["view"] == "map"
+
+
+def test_when_staying_wins_another_life_is_still_the_one_to_try():
+    at = start()
+    click(at, "ex_startup")
+    d = doc(at)
+    quo, *rest = d["options"]
+    for o in d["options"]:
+        d["scores"][o["id"]] = {c["id"]: 5 if o is quo else 2 for c in d["criteria"]}
+    for view in ("try", "review"):
+        at.session_state["view"] = view
+        at.run()
+        assert not at.exception
+    text = " ".join(h.body for h in at.get("html")) if at.get("html") else ""
+    assert quo["day"] not in text

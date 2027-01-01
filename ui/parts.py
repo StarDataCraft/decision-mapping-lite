@@ -9,7 +9,7 @@ import streamlit as st
 
 from core.analysis import Result
 from core.model import mark
-from core import schools
+from core import report, schools
 from core.panel import CAMPS, Panel
 from core.report import pct
 from ui.state import T
@@ -69,6 +69,13 @@ h1,h2,h3{{letter-spacing:0!important}}
 .dm-stop b:after{{content:'';flex:1;border-top:2px dashed {OTHER};margin:0 .5rem 0 .6rem}}.dm-stop:last-child b:after{{display:none}}
 .dm-stop:last-child{{flex:0 1 42%}}.dm-stop .dm-dot{{width:1.9rem;height:1.9rem;font-size:.95rem;margin:0}}
 .dm-stop small{{display:block;color:{SOFT};font-size:.85rem;margin-top:.2rem}}.dm-stop span.n{{display:block;line-height:1.45;padding-right:.6rem}}
+.dm-life{{border-left:3px solid {LINE};padding:.1rem 0 .1rem 1.1rem;margin:1.1rem 0}}.dm-life.dm-hot{{border-left-color:{LEAD}}}
+.dm-life h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.25rem;line-height:1.4;color:{INK};margin:0 0 .35rem;padding:0}}
+.dm-life p,.dm-day p{{font-size:1.05rem;line-height:1.85;margin:0 0 .6rem;color:{INK}}}
+.dm-life dl{{display:grid;grid-template-columns:max-content 1fr;gap:.3rem .9rem;margin:0!important;padding:0!important;line-height:1.6}}.dm-life dt{{color:{SOFT};margin:0!important;padding:0!important;font-weight:400}}.dm-life dd{{margin:0!important;padding:0!important}}
+.dm-day{{background:{SHALLOW};border-radius:.3rem;padding:1rem 1.1rem .5rem;margin:.25rem 0 .5rem}}.dm-day figcaption{{color:{SOFT};font-size:.88rem;margin-bottom:.25rem}}
+.dm-log{{border-bottom:1px solid #DDE9EE;padding:.5rem 0}}.dm-log>div{{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}}.dm-log time,.dm-log small{{color:{SOFT};font-size:.88rem}}.dm-log p{{margin:.25rem 0 0;line-height:1.6}}
+.dm-five{{display:inline-flex;gap:3px}}.dm-five i{{width:.7rem;height:.7rem;border-radius:50%;border:1.5px solid}}
 .dm-camp{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.1rem;color:{INK};margin:1.1rem 0 .2rem;padding:0}}
 .dm-seats{{list-style:none;margin:0!important;padding:0!important}}
 .dm-seats li{{display:grid;grid-template-columns:1.5rem 1fr;gap:.75rem;padding:.6rem 0;margin:0!important;border-bottom:1px solid #DDE9EE;line-height:1.55;align-items:start}}
@@ -79,6 +86,7 @@ h1,h2,h3{{letter-spacing:0!important}}
  .st-key-step_pick button,.st-key-step_pick button p,.st-key-test_pick button,.st-key-test_pick button p{{font-size:.84rem}}
  .dm-tag{{max-width:15.5rem}}.dm-band:not(.dm-small){{background-position:right -6.5rem center}}
  .stMainBlockContainer{{padding-left:1rem;padding-right:1rem}}
+ [class*="st-key-wrow_"] [role=radiogroup] button{{padding-left:.65rem;padding-right:.65rem;min-width:0}}
  .st-key-view_pick button,.st-key-lang_pick button{{padding-left:.5rem;padding-right:.5rem;min-width:0}}
  .st-key-view_pick button p,.st-key-lang_pick button p{{font-size:.84rem;white-space:nowrap}}
  .dm-name{{font-size:1.6rem}}.dm-verdict{{font-size:1.45rem}}.dm-bar{{min-width:5.2rem}}
@@ -89,8 +97,8 @@ h1,h2,h3{{letter-spacing:0!important}}
 def band(small: bool) -> None:
     name = T("决策地图", "Decision Mapping Lite")
     tag = T(
-        "把一个纠结的选择，变成一张看得懂的图，和一件两周内能做的事。",
-        "Turn a choice you are stuck on into a map you can read and one thing to do in the next two weeks.",
+        "选哪条路，其实是在选以后的每一天怎么过。",
+        "To choose a path is to choose how your days will go.",
     )
     st.html(
         f"<div class='dm-band{' dm-small' if small else ''}'>"
@@ -221,6 +229,40 @@ def score_table(doc: dict, r: Result) -> None:
         body += f"<tr><td>{escape(c['name'])} ×{c['weight']}</td>{cells}</tr>"
     body += f"<tr><td>{T('风险（满 25）', 'Risk (max 25)')}</td>" + "".join(f"<td>{x.risk}</td>" for x in r.rows) + "</tr>"
     st.html(f"<div class='dm-scroll'><table class='dm-heat'><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def day_quote(name: str, day: str) -> None:
+    st.html(f"<figure class='dm-day'><figcaption>{escape(name)}</figcaption><p>{escape(day)}</p></figure>")
+
+
+def life_card(doc: dict, r: Result, oid: str) -> None:
+    """One path as a life: an ordinary day, what there is more and less of, and its hardest."""
+    o = next(x for x in doc["options"] if x["id"] == oid)
+    row = r.row(oid)
+    hot = r.target and r.target.id == oid
+    lines = list(report.change_lines(doc, oid, st.session_state.lang))
+    if o["worst"].strip():
+        lines.append((T("最难的时候", "At its hardest"), o["worst"].strip()))
+    if row and row.blocked:
+        lines.append((T("会碰到底线", "Crosses a limit"), T("、", ", ").join(row.blocked)))
+    day = o["day"].strip() or (doc["today"].strip() if o["status_quo"] else "")
+    body = f"<p>{escape(day)}</p>" if day else ""
+    facts = "".join(f"<dt>{escape(k)}</dt><dd>{escape(v)}</dd>" for k, v in lines)
+    st.html(
+        f"<section class='dm-life{' dm-hot' if hot else ''}'><h3>{escape(o['name'])}</h3>{body}"
+        f"{f'<dl>{facts}</dl>' if facts else ''}</section>"
+    )
+
+
+def day_row(d: dict, name: str, hot: bool) -> None:
+    c = LEAD if hot else OTHER
+    marks = "".join(f"<i style='background:{c if n < d['feel'] else '#fff'};border-color:{c}'></i>" for n in range(5))
+    when = T(f"{int(d['date'][5:7])}月{int(d['date'][8:])}日", d["date"][5:])
+    note = f"<p>{escape(d['note'])}</p>" if d["note"] else ""
+    st.html(
+        f"<div class='dm-log'><div><time>{when}</time><span class='dm-five' role='img' aria-label='{d['feel']} / 5'>{marks}</span>"
+        f"<small>{escape(name)}</small></div>{note}</div>"
+    )
 
 
 def test_list(items: list[tuple]) -> None:
