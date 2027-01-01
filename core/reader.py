@@ -48,7 +48,7 @@ _RULES_ZH = """你在读一个普通人写下的、关于自己生活的文字�
 - 不夸他，不说“加油”“相信自己”“你已经很棒了”这类话。
 - 不替他断言“你真正在意的是”“你最怕的是”。说你在文字里看到了什么，剩下的让他自己想。
 - 提到某条路，就用它的名字，或者说成平常话，不要编号。他想象的一天还没发生，只有“最近真过的日子”是真的发生过。
-- 用平常说话的口气，句子直说，不用“不是……而是……”“不是……是……”这种对比句。引用用「」。title 不超过 14 个字，text 不超过 90 个字。
+- 用平常说话的口气，句子直说，不用“不是……而是……”“不是……是……”这种对比句。引用用「」，不用英文双引号。title 不超过 14 个字，text 不超过 90 个字。
 - 先把几处文字连起来看：不同的日子、不同的路、不同的人之间，有什么是他写了却没连上的。最有用的往往在这里。
 - 一般给两样：第一样是 notice 或 question，第二样能动手（step、words 或 meet）。有第三样真的有用才加。
 - “他已经打算做的小事”他自己知道了，不要重复，也不要改写一遍再给他。给一件他没想到的，而且照他住的地方、下班的时间，这周真能做到。
@@ -190,6 +190,20 @@ def _repeats(text: str, doc: dict) -> bool:
 _PICKS_FOR_THEM = re.compile(r"(?:应该|建议你?|最好|不如)(?:选|走|留|搬|辞|回)|\byou should (?:choose|take|pick|move|quit|stay)|\bI(?:'d| would) recommend", re.I)
 
 
+_ITEM = re.compile(r'"kind"\s*:\s*"(\w+)"\s*,\s*"title"\s*:\s*"(.*?)"\s*,\s*"text"\s*:\s*"(.*?)"\s*,\s*"quote"\s*:\s*"(.*?)"\s*\}', re.S)
+
+
+def _load(s: str):
+    """JSON, or the next best thing when quotation marks inside a sentence were left unescaped."""
+    try:
+        return json.loads(s, strict=False)
+    except json.JSONDecodeError:
+        found = [dict(zip(("kind", "title", "text", "quote"), (x.replace('\\"', '"') for x in m))) for m in _ITEM.findall(s)]
+        if not found:
+            raise
+        return {"care": bool(re.search(r'"care"\s*:\s*true', s)), "items": found}
+
+
 def parse(raw: str, doc: dict, dropped: list[str] | None = None) -> tuple[bool, list[dict]]:
     """(needs care, items). Raises ValueError when the reply is not usable at all.
 
@@ -200,7 +214,7 @@ def parse(raw: str, doc: dict, dropped: list[str] | None = None) -> tuple[bool, 
     a, b = text.find("{"), text.rfind("}")
     if a < 0 or b < a:
         raise ValueError("no JSON")
-    data = json.loads(text[a : b + 1])
+    data = _load(text[a : b + 1])
     if not isinstance(data, dict):
         raise ValueError("not an object")
     if data.get("care") is True:

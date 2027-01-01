@@ -1,4 +1,5 @@
 import json
+import types
 
 import pytest
 import requests
@@ -57,6 +58,11 @@ def test_a_quote_joined_from_two_places_counts_if_both_are_theirs():
     assert reader.parse(reply(item(quote="我妈做了鱼……想起昨晚的鱼")), HOME)[1]
     why = []
     assert reader.parse(reply(item(quote="我妈做了鱼……我从来没写过")), HOME, why) == (False, []) and why == ["quote"]
+
+
+def test_unescaped_quotes_inside_a_sentence_do_not_spoil_the_reply():
+    raw = '{"care": false, "items": [{"kind": "notice", "title": "鱼", "text": "你说的"近"，和"那顿饭"在一起。", "quote": "我妈做了鱼"}]}'
+    assert reader.parse(raw, HOME)[1][0]["text"] == "你说的「近」，和「那顿饭」在一起。"
 
 
 def test_long_writing_is_cut_to_fit():
@@ -130,8 +136,8 @@ def test_added_steps_join_the_plan_and_the_file():
 
 
 class Fake:
-    def __init__(self, code, body=""):
-        self.status_code, self.body = code, body
+    def __init__(self, code, body="", headers=None):
+        self.status_code, self.body, self.headers = code, body, headers or {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -187,6 +193,20 @@ def test_failures_are_explained(groq, answers_, state):
     click(at, "ex_home")
     click(at, "read_result")
     assert at.session_state["reading"]["state"] == state
+
+
+def test_waits_a_moment_when_the_allowance_frees_soon(groq, monkeypatch):
+    import ui.ai
+
+    calls, answers = groq
+    slept = []
+    monkeypatch.setattr(ui.ai, "time", types.SimpleNamespace(sleep=slept.append))
+    answers += [Fake(429, headers={"retry-after": "3"}), Fake(200, reply(item()))]
+    at = start()
+    click(at, "ex_home")
+    click(at, "read_result")
+    assert {c["json"]["model"] for c in calls} == {"qwen/qwen3.8-27b"} and slept == [3.5]
+    assert any("Qwen" in c.value for c in at.caption)
 
 
 def test_care_reply_shows_help_and_no_items(groq):
