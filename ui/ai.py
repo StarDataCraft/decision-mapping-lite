@@ -19,10 +19,10 @@ from ui import parts
 from ui.state import T, go, ss
 
 URL = os.environ.get("READER_URL") or "https://api.groq.com/openai/v1/chat/completions"  # the override is for tests
-# The first is best at Chinese. Strict JSON mode makes it fail now and then, so it is only asked for JSON in words.
-# It is a preview model, so a second stands by on the same key.
+# The first is best at Chinese. It answers directly: when it thinks first, the thinking can use up the whole reply
+# and much of the free daily tokens. It is a preview model, so a second stands by on the same key.
 MODELS = (
-    ("qwen/qwen3.8-27b", {"reasoning_effort": "low", "reasoning_format": "hidden"}),
+    ("qwen/qwen3.8-27b", {"reasoning_effort": "none"}),
     ("openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False, "response_format": {"type": "json_object"}}),
 )
 NAMES = {"qwen/qwen3.8-27b": "Qwen3.8", "openai/gpt-oss-120b": "GPT-OSS"}
@@ -98,7 +98,9 @@ def _ask(doc: dict, lang: str, key: str) -> tuple[str, list[dict], str]:
                 busy = True
                 continue
             res.raise_for_status()
-            care, items = reader.parse(res.json()["choices"][0]["message"]["content"], doc, dropped)
+            data = res.json()
+            print(f"reader: {model} {data['choices'][0].get('finish_reason')} {(data.get('usage') or {}).get('total_tokens')} tokens", flush=True)
+            care, items = reader.parse(data["choices"][0]["message"]["content"], doc, dropped)
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, RecursionError) as e:
             print(f"reader: {model} {type(e).__name__} {_why(e)}", flush=True)
             continue
