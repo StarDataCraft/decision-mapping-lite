@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import streamlit as st
 
-from core import examples, playbook, report
+from core import examples, panel, playbook, report, schools
 from core.analysis import CLEAR_WIN, ENOUGH, RUNS, SWITCH_COST, Result, analyze, missing, signal_gaps, triggers
-from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, NONE, blank, limits, named_options, new_criterion, new_option, normalize
+from core.model import CHANCES, MAX_CRITERIA, MAX_OPTIONS, NONE, OUTSIDE, PICKS, blank, limits, named_options, new_criterion, new_option, normalize
 from ui import parts
 from ui.state import STEPS, T, bind, go, init, load, set_lang, ss
 
@@ -34,7 +34,7 @@ def run(default_lang: str = "zh") -> None:
         if ss.view == "how":
             st.button(T("返回", "Back"), on_click=_show, args=(ss.get("came_from", "map"),), key="how_back")
         else:
-            views = {"map": T("做决定", "Decide"), "stress": T("压力测试", "Stress test"), "review": T("复盘", "Review")}
+            views = {"map": T("做决定", "Decide"), "stress": T("压力测试", "Stress test"), "panel": T("流派会诊", "Panel"), "review": T("复盘", "Review")}
             ss.view_pick = ss.view
             st.segmented_control(
                 T("页面", "Page"), list(views), format_func=views.get, key="view_pick", required=True,
@@ -47,7 +47,7 @@ def run(default_lang: str = "zh") -> None:
             label_visibility="collapsed", on_change=set_lang,
         )
 
-    {"map": page_map, "stress": page_stress, "review": page_review, "how": page_how}[ss.view]()
+    {"map": page_map, "stress": page_stress, "panel": page_panel, "review": page_review, "how": page_how}[ss.view]()
 
     st.divider()
     if ss.view != "how":
@@ -179,6 +179,9 @@ def _drop_option(oid: str) -> None:
     for row in d["outcomes"].values():
         row.pop(oid, None)
     d["changes_me"] = [x for x in d["changes_me"] if x != oid]
+    d["picks"] = {k: v for k, v in d["picks"].items() if v != oid}
+    if d["sunk"] == oid:
+        d["sunk"] = None
     if d["gut"] == oid:
         d["gut"] = None
 
@@ -372,6 +375,13 @@ def step_signals() -> None:
             if not o["commit"].strip() or not o["stop"].strip():
                 st.button(T("帮我起草空着的", "Draft the empty ones"), key=f"draft_{o['id']}", on_click=_draft, args=(o["id"], r.days if r else 14))
 
+    st.subheader(T("假设一年后，这件事彻底失败了", "Suppose that a year from now this has failed completely"))
+    bind(
+        st.text_area, T("最可能是因为什么？（选填）", "What most likely caused it? (optional)"), "premortem", height=80,
+        placeholder=T("例如：太累，连着几周没碰，慢慢就停了", "For example: too tired, skipped a few weeks, and it quietly died"),
+    )
+    st.caption(T("会变成计划里的一步，让它少发生一点。", "It becomes a step in your plan, to make it less likely."))
+
     st.subheader(T("最后两个问题", "Two last questions"))
     bind(
         st.segmented_control, T("哪种后悔更难受？", "Which regret would be harder?"), "regret", options=["not_trying", "failing", "same"],
@@ -433,6 +443,14 @@ def step_result() -> None:
             T("做压力测试", "Run the stress tests") if len(tests) < 4 else T("看压力测试", "See the stress tests"),
             on_click=_show, args=("stress",), key="to_stress",
         )
+        council = panel.consult(doc, r)
+        st.subheader(T("换别的流派，会怎么选？", "What would other schools choose?"))
+        st.markdown(esc(schools.headline(council, ss.lang)))
+        if schools.versus(r, council, ss.lang):
+            st.markdown(esc(schools.versus(r, council, ss.lang)))
+        for name, text in report.bias_lines(doc, r, council, ss.lang):
+            st.markdown(f"**{name}**  \n{esc(text)}")
+        st.button(T("看流派会诊", "See the panel"), on_click=_show, args=("panel",), key="to_panel")
 
     found = report.notes(doc, r, ss.lang)
     if found:
@@ -822,6 +840,81 @@ def _test_again(doc: dict, r: Result) -> None:
         st.button(T("清掉第二遍", "Clear the second round"), on_click=_clear_again, key="clear_again")
 
 
+# ---------- the panel of schools ----------
+
+
+def page_panel() -> None:
+    doc = ss.doc
+    r = analyze(doc)
+    p = panel.consult(doc, r)
+    i = 0 if ss.lang == "zh" else 1
+    st.subheader(T("换十七种眼光，再看一遍", "Look again, through seventeen pairs of eyes"))
+    if p is None:
+        st.markdown(
+            T(
+                "先把打分填完，并且至少有两条路径不碰底线，各个流派才有东西可投。",
+                "Finish scoring, with at least two paths that stay inside your limits, and the schools will have something to vote on.",
+            )
+        )
+        st.button(T("去看还差什么", "See what is missing"), on_click=_show, args=("map", 6), type="primary", key="panel_fix")
+        return
+    st.markdown(
+        T(
+            "没有哪一种决策理论是公认的正确答案。所以让它们各按自己的规则，用你填过的内容投一票。",
+            "No single theory of decision is accepted as right. So each one applies its own rule to what you have entered, and votes.",
+        )
+    )
+    kind = schools.KINDS[p.kind]
+    st.markdown(f"**{T('这是', 'This is ')}{kind[0][i] if i == 0 else kind[0][i][0].lower() + kind[0][i][1:]}**  \n{kind[1][i]}")
+    parts.vote_table(r, p)
+    st.markdown(esc(schools.split(p, ss.lang)))
+    if schools.versus(r, p, ss.lang):
+        st.markdown(esc(schools.versus(r, p, ss.lang)))
+
+    names = {k: v[i] for k, v in schools.CAMPS.items()}
+    bind(
+        st.pills, T("你更信哪一派？选中的算两票（选填）", "Which camp do you trust more? Its votes count twice (optional)"), "trust",
+        options=list(names), format_func=names.get, selection_mode="multi",
+    )
+    parts.seat_list(r, p, ss.lang)
+    if any(s.why.startswith("todo_") for s in p.seats):
+        st.button(T("去做压力测试，补上缺席的", "Run the stress tests to fill the empty seats"), on_click=_show, args=("stress",), key="panel_stress")
+
+    st.subheader(T("三个只有你能答的问题", "Three questions only you can answer"))
+    opts = named_options(doc)
+    labels = {o["id"]: esc(o["name"]) for o in opts}
+    for k in PICKS:
+        bind(st.pills, schools.QUESTIONS[k][i], "picks", k, options=list(labels), format_func=lambda x: labels.get(x, ""))
+
+    st.subheader(T("查一查偏差", "Check for bias"))
+    quo = next((o for o in opts if o["status_quo"]), None)
+    if quo:
+        bind(
+            st.segmented_control,
+            T(f"假如你早已过上另一种生活，会主动换回「{esc(quo['name'])}」吗？", f"If you already lived one of the alternatives, would you switch back to “{esc(quo['name'])}”?"),
+            "reversal", options=["back", "stay"], format_func={"back": T("会换回来", "Yes, switch back"), "stay": T("不会", "No")}.get,
+        )
+    sunk = labels | {NONE: T("没有", "None")}
+    bind(
+        st.pills, T("有没有哪条路，主要是因为已经投入很多才放不下？", "Is there a path you hold on to mostly for what has already gone into it?"), "sunk",
+        options=list(sunk), format_func=lambda x: sunk.get(x, ""),
+    )
+    st.markdown(T("找 10 个情况和你差不多、走了这条路的人，几年后大概有几个觉得值？", "Of 10 people like you who took this path, about how many were glad a few years on?"))
+    for o in opts:
+        bind(st.segmented_control, labels[o["id"]], "options", o["id"], "outside", options=list(OUTSIDE), format_func=str)
+    found = report.bias_lines(doc, r, p, ss.lang)
+    for name, text in found:
+        st.info(f"**{name}**  \n{esc(text)}")
+    if not found:
+        st.caption(T("目前没有看到明显的偏差。", "No obvious bias so far."))
+    st.caption(
+        T(
+            "票数不是概率。好几个流派用的是同一组分数，所以它说明的是：你的结论有多依赖你相信哪种想法。",
+            "Votes are not probabilities. Several schools read the same scores, so this shows how far your conclusion depends on which way of thinking you trust.",
+        )
+    )
+
+
 # ---------- how it works ----------
 
 
@@ -903,6 +996,11 @@ These cut-offs are rules of thumb, not scientific constants.
 - **十年后的你**：一项[一万九千多人的研究](https://midus.wisc.edu/wp-content/uploads/2024/04/1256.pdf)认为，人会低估自己将来的变化。后来有人用另一批数据得出相反结论，[双方还在争论](https://midus.wisc.edu/wp-content/uploads/2024/04/2073.pdf)。
 - **抛硬币**来自[莱维特的实验](https://academic.oup.com/restud/article-abstract/88/1/378/5834495)。参加的人是自己找上门的，不一定代表所有人。
 - **估计可能性再对照**：在[多年的预测比赛](https://escholarship.org/uc/item/1700r340)里，有及时反馈的人，把握和准确度大体对得上。
+- **流派会诊**的想法来自[道德议会](https://ora.ox.ac.uk/objects/uuid:b6b3bc2e-ba48-41d2-af7e-83f07c1fe141)：不确定该信哪种理论时，让它们按可信度派代表投票。原本谈的是道德，用来选人生路径是这里的改编。
+- **损失厌恶**：前景理论的主要结论在[一项跨国重复研究](https://www.publichealth.columbia.edu/public-health-now/news/global-study-confirms-influential-theory-behind-loss-aversion)里大体成立。但损失到底比收益重多少，说法从 [1.3 倍到 2.25 倍](https://www.cambridge.org/core/product/5B1998E9F1E47F3006235CC57AB51AB7/core-reader)都有，这里取 2 倍，只用来提醒。
+- **专家直觉**：[卡尼曼和克莱因](https://pubmed.ncbi.nlm.nih.gov/19739881/)吵了几年后达成一致：环境有规律、又有机会从反馈里学，直觉才可靠。自我感觉很准，不算证据。
+- **简单规则**：[吉仁泽的研究](https://pmc.ncbi.nlm.nih.gov/articles/PMC3629675)发现，有些情况下，少看一点信息反而更准。哪些情况，事先不容易判断。
+- **探索与主动推断**：把[有用和能学到东西](https://pmc.ncbi.nlm.nih.gov/articles/PMC5167251)放在一起算。这里只借了这个思路，没有实现完整的模型。
 - **不顺着你说的 AI**：2026 年[《科学》上的实验](https://www.science.org/doi/10.1126/science.aec8352)发现，讨好型 AI 会让人在人际冲突里更确信自己没错。同年[另一项实验](https://arxiv.org/pdf/2607.28133)却发现，AI 的建议平均会让人离开原来的倾向。所以这里只做一件稳妥的事：不告诉它你偏向哪边。
 """,
             """
@@ -912,7 +1010,19 @@ These cut-offs are rules of thumb, not scientific constants.
 - **In ten years**: a [study of over 19,000 people](https://midus.wisc.edu/wp-content/uploads/2024/04/1256.pdf) argued that we underestimate how much we will change. Others reached the opposite conclusion from different data, and [the two sides still disagree](https://midus.wisc.edu/wp-content/uploads/2024/04/2073.pdf).
 - **The coin** comes from [Levitt's experiment](https://academic.oup.com/restud/article-abstract/88/1/378/5834495). People volunteered for it, so they may not stand for everyone.
 - **Giving a chance and checking it**: in a [multi-year forecasting tournament](https://escholarship.org/uc/item/1700r340), people who got timely feedback had confidence that broadly matched their accuracy.
+- **The panel** takes its idea from the [moral parliament](https://ora.ox.ac.uk/objects/uuid:b6b3bc2e-ba48-41d2-af7e-83f07c1fe141): when unsure which theory to trust, let each send delegates in proportion to how much you believe it. That work is about ethics. Using it for life choices is this app's adaptation.
+- **Loss aversion**: the main findings of prospect theory [largely held up across many countries](https://www.publichealth.columbia.edu/public-health-now/news/global-study-confirms-influential-theory-behind-loss-aversion). How much heavier a loss feels is disputed, with estimates [from 1.3 to 2.25 times](https://www.cambridge.org/core/product/5B1998E9F1E47F3006235CC57AB51AB7/core-reader). This app uses 2, and only to raise a flag.
+- **Trained intuition**: after years of debate [Kahneman and Klein](https://pubmed.ncbi.nlm.nih.gov/19739881/) agreed that gut feeling is reliable only where the world is regular and you have had feedback to learn from. Feeling sure is not evidence.
+- **Simple rules**: [Gigerenzer's work](https://pmc.ncbi.nlm.nih.gov/articles/PMC3629675) found that looking at less can sometimes be more accurate. Knowing when is the hard part.
+- **Exploration and active inference**: weighs [usefulness together with what you would learn](https://pmc.ncbi.nlm.nih.gov/articles/PMC5167251). This app borrows the idea, not the full model.
 - **An AI that will not agree with you**: a 2026 [experiment in Science](https://www.science.org/doi/10.1126/science.aec8352) found that flattering AI made people surer they were right in conflicts with others. [Another that year](https://arxiv.org/pdf/2607.28133) found AI advice moved people away from their first leaning on average. So this app does one safe thing: it does not tell the AI which way you lean.
 """,
         )
     )
+    i = 0 if ss.lang == "zh" else 1
+    st.subheader(T("用到了哪些理论", "Which theories are in here"))
+    st.markdown(T("除了流派会诊里的 17 个席位，还有这些：", "Besides the 17 seats on the panel:"))
+    for family, items in schools.LIBRARY:
+        st.markdown(f"**{family[i]}**\n\n" + "\n".join(f"- **{a[i]}**  \n  {b[i]}" for a, b in items))
+    st.subheader(T("哪些没有放进来，为什么", "What is left out, and why"))
+    st.markdown("\n".join(f"- **{a[i]}**{T('：', ': ')}{b[i]}" for a, b in schools.LEFT_OUT))

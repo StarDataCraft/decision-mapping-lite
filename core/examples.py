@@ -122,10 +122,18 @@ def load(key: str, lang: str) -> dict:
         doc["outcomes"] = {good: {a: 5, b: 4, c: 4}, same: {a: 3, b: 4, c: 3}, bad: {a: 1, b: 2, c: 3}}
         doc["weights_later"] = dict(zip(crit, (4, 2, 5, 5)))
         doc["changes_me"] = [a]
+        doc["picks"] = {"identity": a, "others": b, "friend": c}
+        doc["sunk"], outside = NONE, (3, 7, 5)
+        doc["premortem"] = p("实验室只让我打杂，一年后还是不知道自己适不适合", "The lab only gave me chores, and a year on I still cannot tell if research suits me")
     else:
         doc["keeps"] = {a: [b, c], b: [NONE], c: [a, b]}
         doc["outcomes"] = {good: {a: 2, b: 5, c: 4}, same: {a: 3, b: 2, c: 4}, bad: {a: 3, b: 1, c: 3}}
         doc["weights_later"] = dict(zip(crit, (5, 3, 4, 5)))
         doc["changes_me"] = [b]
+        doc["picks"] = {"identity": b, "others": c, "friend": c}
+        doc["sunk"], doc["reversal"], outside = NONE, "stay", (5, 3, 7)
+        doc["premortem"] = p("太累，连着几周没碰，慢慢就停了", "Too tired, skipped a few weeks, and it quietly died")
+    for o, n in zip(doc["options"], outside):
+        o["outside"] = n
     doc["gut"] = a if key == "phd" else b
     return doc
