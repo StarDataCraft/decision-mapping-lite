@@ -339,9 +339,15 @@ def calibration(reviews: list[dict]) -> tuple[int, float, float] | None:
 
 
 def plan(doc: dict, r: Result, lang: str, start: date | None = None) -> list[tuple[date, str]]:
+    """The dated steps, with whatever the person chose to add on the second day."""
+    start = start or date.today()
+    steps = _steps(doc, r, lang, start)
+    return sorted([*steps, *((start + timedelta(days=1), x) for x in doc["added"])], key=lambda x: x[0])
+
+
+def _steps(doc: dict, r: Result, lang: str, start: date) -> list[tuple[date, str]]:
     """Dated steps, built from the person's own lever and signals where they exist."""
     i = _i(lang)
-    start = start or date.today()
 
     def on(day: int) -> date:
         return start + timedelta(days=day - 1)

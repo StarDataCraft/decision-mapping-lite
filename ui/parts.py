@@ -74,6 +74,9 @@ h1,h2,h3{{letter-spacing:0!important}}
 .dm-life p,.dm-day p{{font-size:1.05rem;line-height:1.85;margin:0 0 .6rem;color:{INK}}}
 .dm-life dl{{display:grid;grid-template-columns:max-content 1fr;gap:.3rem .9rem;margin:0!important;padding:0!important;line-height:1.6}}.dm-life dt{{color:{SOFT};margin:0!important;padding:0!important;font-weight:400}}.dm-life dd{{margin:0!important;padding:0!important}}
 .dm-day{{background:{SHALLOW};border-radius:.3rem;padding:1rem 1.1rem .5rem;margin:.25rem 0 .5rem}}.dm-day figcaption{{color:{SOFT};font-size:.88rem;margin-bottom:.25rem}}
+.dm-read{{padding:.2rem 0 .3rem;margin:.5rem 0 0}}.dm-read small{{color:{SOFT};font-size:.88rem}}
+.dm-read h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.15rem;line-height:1.45;color:{INK};margin:.1rem 0 .3rem;padding:0}}
+.dm-read p{{line-height:1.8;margin:0 0 .5rem;color:{INK}}}.dm-read blockquote{{margin:0!important;padding:0 0 0 .8rem!important;border-left:3px solid {LINE};color:{SOFT};line-height:1.6;font-size:.95rem}}
 .dm-log{{border-bottom:1px solid #DDE9EE;padding:.5rem 0}}.dm-log>div{{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}}.dm-log time,.dm-log small{{color:{SOFT};font-size:.88rem}}.dm-log p{{margin:.25rem 0 0;line-height:1.6}}
 .dm-five{{display:inline-flex;gap:3px}}.dm-five i{{width:.7rem;height:.7rem;border-radius:50%;border:1.5px solid}}
 .dm-camp{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.1rem;color:{INK};margin:1.1rem 0 .2rem;padding:0}}
@@ -251,6 +254,13 @@ def life_card(doc: dict, r: Result, oid: str) -> None:
     st.html(
         f"<section class='dm-life{' dm-hot' if hot else ''}'><h3>{escape(o['name'])}</h3>{body}"
         f"{f'<dl>{facts}</dl>' if facts else ''}</section>"
+    )
+
+
+def reading(kind: str, x: dict) -> None:
+    st.html(
+        f"<section class='dm-read'><small>{escape(kind)}</small><h3>{escape(x['title'])}</h3><p>{escape(x['text'])}</p>"
+        f"<blockquote>{escape(x['quote'])}</blockquote></section>"
     )
 
 
