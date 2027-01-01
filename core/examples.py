@@ -166,7 +166,7 @@ def load(key: str, lang: str) -> dict:
         picks, outside, reversal, days = (1, 2, 2), (5, 3, 7), "stay", []
 
     ids = [o["id"] for o in doc["options"]]
-    doc["gut"] = ids[gut]
+    doc["gut"], doc["kind"] = ids[gut], "try"
     doc["keeps"] = {ids[n]: [ids[k] for k in ways] or [NONE] for n, ways in enumerate(keeps)}
     doc["outcomes"] = {f["id"]: dict(zip(ids, row)) for f, row in zip(doc["futures"], outcomes)}
     doc["weights_later"] = dict(zip((c["id"] for c in doc["criteria"]), after))

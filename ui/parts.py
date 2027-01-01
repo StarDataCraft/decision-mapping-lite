@@ -74,6 +74,8 @@ h1,h2,h3{{letter-spacing:0!important}}
 .dm-life p,.dm-day p{{font-size:1.05rem;line-height:1.85;margin:0 0 .6rem;color:{INK}}}
 .dm-life dl{{display:grid;grid-template-columns:max-content 1fr;gap:.3rem .9rem;margin:0!important;padding:0!important;line-height:1.6}}.dm-life dt{{color:{SOFT};margin:0!important;padding:0!important;font-weight:400}}.dm-life dd{{margin:0!important;padding:0!important}}
 .dm-day{{background:{SHALLOW};border-radius:.3rem;padding:1rem 1.1rem .5rem;margin:.25rem 0 .5rem}}.dm-day figcaption{{color:{SOFT};font-size:.88rem;margin-bottom:.25rem}}
+.dm-heard{{border-left:3px solid {LEAD};padding:.1rem 0 .1rem 1.1rem;margin:.6rem 0 .4rem}}.dm-heard small{{color:{SOFT};font-size:.88rem}}
+.dm-heard p{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-size:1.2rem;line-height:1.75;color:{INK};margin:.15rem 0 0}}
 .dm-read{{padding:.2rem 0 .3rem;margin:.5rem 0 0}}.dm-read small{{color:{SOFT};font-size:.88rem}}
 .dm-read h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.15rem;line-height:1.45;color:{INK};margin:.1rem 0 .3rem;padding:0}}
 .dm-read p{{line-height:1.8;margin:0 0 .5rem;color:{INK}}}.dm-read blockquote{{margin:0!important;padding:0 0 0 .8rem!important;border-left:3px solid {LINE};color:{SOFT};line-height:1.6;font-size:.95rem}}
@@ -238,6 +240,11 @@ def day_quote(name: str, day: str) -> None:
     st.html(f"<figure class='dm-day'><figcaption>{escape(name)}</figcaption><p>{escape(day)}</p></figure>")
 
 
+def day_of(doc: dict, o: dict) -> str:
+    """The day written for a path. For life as it is now, that is the day being lived."""
+    return o["day"].strip() or (doc["today"].strip() if o["status_quo"] else "")
+
+
 def life_card(doc: dict, r: Result, oid: str) -> None:
     """One path as a life: an ordinary day, what there is more and less of, and its hardest."""
     o = next(x for x in doc["options"] if x["id"] == oid)
@@ -248,13 +255,17 @@ def life_card(doc: dict, r: Result, oid: str) -> None:
         lines.append((T("最难的时候", "At its hardest"), o["worst"].strip()))
     if row and row.blocked:
         lines.append((T("会碰到底线", "Crosses a limit"), T("、", ", ").join(row.blocked)))
-    day = o["day"].strip() or (doc["today"].strip() if o["status_quo"] else "")
+    day = day_of(doc, o)
     body = f"<p>{escape(day)}</p>" if day else ""
     facts = "".join(f"<dt>{escape(k)}</dt><dd>{escape(v)}</dd>" for k, v in lines)
     st.html(
         f"<section class='dm-life{' dm-hot' if hot else ''}'><h3>{escape(o['name'])}</h3>{body}"
         f"{f'<dl>{facts}</dl>' if facts else ''}</section>"
     )
+
+
+def heard(text: str) -> None:
+    st.html(f"<section class='dm-heard'><small>{escape(T('我听到的是', 'What I heard'))}</small><p>{escape(text)}</p></section>")
 
 
 def reading(kind: str, x: dict) -> None:

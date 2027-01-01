@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from core.model import limits, lines, mark, named_options, score, second_round_done
+from core.model import MIDDLE, first_mark, guess, limits, lines, mark, named_options, second_round_done
 
 RUNS = 4000
 CLEAR_WIN = 0.75  # share of runs in which the leader must stay first to count as clear
@@ -38,6 +38,7 @@ class Row:
     risk: int
     blocked: list[str]
     status_quo: bool
+    sure: bool = True  # False when the person never said whether this can be undone
 
 
 @dataclass
@@ -90,6 +91,7 @@ class Result:
     second: Row | None = None
     flips: list[Flip] = field(default_factory=list)
     check: tuple[str, str] | None = None  # (option name, criterion name) worth verifying first
+    kind: str | None = None
     dominated: list[tuple[str, str]] = field(default_factory=list)  # (worse, better)
     unsteady: bool = False
     days: int = 14
@@ -126,12 +128,17 @@ def missing(doc: dict) -> list[tuple[str, int, dict]]:
         out.append(("options", 2, {}))
     if len(doc["criteria"]) < 2:
         out.append(("criteria", 3, {}))
-    for o in opts:
-        gaps = sum(score(doc, o["id"], c["id"]) is None for c in doc["criteria"])
-        gaps += sum(o[k] is None for k in ("reversibility", "severity", "likelihood"))
-        if gaps:
-            out.append(("scores", 4, {"name": o["name"], "n": gaps}))
     return out
+
+
+def differences(doc: dict) -> int:
+    """How many marks stand out from the middle."""
+    return sum(first_mark(doc, o["id"], c["id"]) != MIDDLE for o in named_options(doc) for c in doc["criteria"])
+
+
+def all_alike(doc: dict) -> bool:
+    """True while no path has been marked as different from another. Untouched marks count as the middle."""
+    return len({tuple(first_mark(doc, o["id"], c["id"]) for c in doc["criteria"]) for o in named_options(doc)}) <= 1
 
 
 def is_unsteady(doc: dict) -> bool:
@@ -139,7 +146,7 @@ def is_unsteady(doc: dict) -> bool:
 
 
 def risk(o: dict) -> int:
-    return (o["severity"] or 0) * (o["likelihood"] or 0)
+    return guess(o, "severity") * guess(o, "likelihood")
 
 
 def analyze(doc: dict, runs: int = RUNS) -> Result | None:
@@ -181,7 +188,8 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
             low=min(to100(low[i]), to100(base[i])),
             high=max(to100(high[i]), to100(base[i])),
             win=float(wins[i]),
-            reversibility=o["reversibility"],
+            reversibility=guess(o, "reversibility"),
+            sure=o["reversibility"] is not None,
             risk=risk(o),
             blocked=blocked[i],
             status_quo=o["status_quo"],
@@ -190,7 +198,7 @@ def analyze(doc: dict, runs: int = RUNS) -> Result | None:
     ]
     order = sorted((i for i in range(len(opts)) if open_[i]), key=lambda i: (-base[i], -wins[i]))
 
-    res = Result("blocked", rows, unsteady=is_unsteady(doc), days=WINDOW[doc["deadline"]], again=again)
+    res = Result("blocked", rows, unsteady=is_unsteady(doc), days=WINDOW[doc["deadline"]], again=again, kind=doc["kind"])
     for i in range(len(opts)):
         for j in range(len(opts)):
             if i != j and open_[j] and (s[i] <= s[j]).all() and (s[i] < s[j]).any():
@@ -308,7 +316,7 @@ def _again(doc, opts, crit, w, open_) -> Again | None:
     """Two rounds by the same person: how far apart they are, and whether the answer moves."""
     if not second_round_done(doc) or not open_.any():
         return None
-    one = np.array([[score(doc, o["id"], c["id"]) for c in crit] for o in opts], dtype=float)
+    one = np.array([[first_mark(doc, o["id"], c["id"]) for c in crit] for o in opts], dtype=float)
     two = np.array([[doc["scores_again"][o["id"]][c["id"]] for c in crit] for o in opts], dtype=float)
     share = w / w.sum()
     a1, both = (np.where(open_, x @ share, -np.inf) for x in (one, (one + two) / 2))
@@ -323,19 +331,22 @@ def _again(doc, opts, crit, w, open_) -> Again | None:
 
 def _verdict(r: Result) -> str:
     a, b = r.lead, r.second
-    hard = a.reversibility <= 2
+    once, small = r.kind == "once", r.kind == "small"
+    hard = a.reversibility <= 2 or (once and not a.status_quo)
     risky = a.risk >= HIGH_RISK
+    if small:  # not worth a trial, whatever the numbers say
+        return "stay" if a.status_quo else "go"
     if r.unsteady and (hard or risky) and not a.status_quo:
         return "steady"
     if a.score < WEAK_SCORE:
         return "weak"
-    if r.route and not r.route.holds and r.route.first.risk < HIGH_RISK:
+    if r.kind in (None, "try") and r.route and not r.route.holds and r.route.first.risk < HIGH_RISK:
         return "route"
     if a.win >= CLEAR_WIN and a.status_quo:
         return "stay"
     if a.win >= CLEAR_WIN:
-        return "evidence" if hard or risky else "go"
-    if b and min(a.reversibility, b.reversibility) >= 4 and max(a.risk, b.risk) < HIGH_RISK:
+        return "evidence" if hard or risky or not a.sure else "go"
+    if not once and b and min(a.reversibility, b.reversibility) >= 4 and max(a.risk, b.risk) < HIGH_RISK:
         return "either"
     return "test"
 
