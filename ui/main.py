@@ -1,0 +1,596 @@
+"""Pages and steps."""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import streamlit as st
+
+from core import examples, playbook, report
+from core.analysis import CLEAR_WIN, RUNS, Result, analyze, missing, signal_gaps, triggers
+from core.model import MAX_CRITERIA, MAX_OPTIONS, blank, limits, named_options, new_criterion, new_option, normalize
+from ui import parts
+from ui.state import STEPS, T, bind, go, init, load, set_lang, ss
+
+esc = report.md_escape
+
+
+def today() -> date:
+    """The visitor's date, not the server's."""
+    try:
+        return (datetime.now(timezone.utc) - timedelta(minutes=st.context.timezone_offset or 0)).date()
+    except Exception:
+        return date.today()
+
+
+def run(default_lang: str = "zh") -> None:
+    st.set_page_config(page_title="Decision Mapping Lite", page_icon="🧭", layout="centered")
+    init(default_lang)
+    st.html(parts.CSS)
+    parts.band(small=ss.view != "map" or ss.step > 1)
+
+    with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        views = {"map": T("做决定", "Decide"), "review": T("复盘", "Review"), "how": T("怎么算的", "How it works")}
+        if ss.get("view_pick") is None:
+            ss.view_pick = ss.view
+        st.segmented_control(
+            T("页面", "Page"), list(views), format_func=views.get, key="view_pick", required=True,
+            label_visibility="collapsed", on_change=_set_view,
+        )
+        if ss.get("lang_pick") is None:
+            ss.lang_pick = ss.lang
+        st.segmented_control(
+            "Language", ["zh", "en"], format_func={"zh": "中文", "en": "EN"}.get, key="lang_pick", required=True,
+            label_visibility="collapsed", on_change=set_lang,
+        )
+
+    {"map": page_map, "review": page_review, "how": page_how}[ss.view]()
+
+    st.divider()
+    st.caption(
+        T(
+            "你写的内容只在这次打开期间处理，不会保存。刷新或关闭页面就会清空，要留底请下载。这里整理的是你自己的判断，不是医疗、法律或财务建议。",
+            "What you write is processed only while this page is open and is not stored. Refreshing or closing clears it, so download a copy to keep it. This organises your own judgement. It is not medical, legal or financial advice.",
+        )
+    )
+    parts.scroll_top(ss.nav)
+
+
+def _set_view() -> None:
+    ss.view = ss.view_pick or "map"
+    ss.nav += 1
+
+
+def _show_map(step: int) -> None:
+    ss.view = ss.view_pick = "map"
+    go(step)
+
+
+# ---------- the six steps ----------
+
+
+def page_map() -> None:
+    names = [
+        T("问题", "Question"), T("路径", "Paths"), T("标准", "Criteria"),
+        T("打分", "Scores"), T("门槛", "Signals"), T("结果", "Result"),
+    ]
+    ss.step_pick = ss.step
+    st.segmented_control(
+        T("步骤", "Step"), list(range(1, STEPS + 1)), format_func=lambda n: names[n - 1], key="step_pick",
+        required=True, label_visibility="collapsed", on_change=lambda: go(ss.step_pick or ss.step), width="stretch",
+    )
+    (step_question, step_paths, step_criteria, step_scores, step_signals, step_result)[ss.step - 1]()
+
+    if ss.step < STEPS:
+        with st.container(horizontal=True, horizontal_alignment="distribute"):
+            if ss.step > 1:
+                st.button(T("上一步", "Back"), on_click=go, args=(ss.step - 1,), key="back")
+            st.button(
+                T(f"下一步：{names[ss.step]}", f"Next: {names[ss.step]}"),
+                type="primary", on_click=go, args=(ss.step + 1,), key="next",
+            )
+
+
+def _read_upload(key: str, step: int) -> None:
+    f = ss.get(key)
+    if f is None:
+        return
+    try:
+        doc = normalize(json.loads(f.getvalue().decode("utf-8-sig")), ss.lang)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        ss.upload_error = True
+        return
+    ss.upload_error = False
+    load(doc, step)
+
+
+def _uploader(key: str, step: int, label: str) -> None:
+    # The generation in the key clears the box once a file has loaded.
+    k = f"{key}{ss.gen}"
+    st.file_uploader(label, type="json", key=k, on_change=_read_upload, args=(k, step), max_upload_size=2)
+    if ss.get("upload_error"):
+        st.error(
+            T(
+                "这个文件打不开。请选之前从这里下载的 .json 存档。",
+                "That file could not be opened. Choose a .json file you downloaded from here.",
+            )
+        )
+
+
+def step_question() -> None:
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown(T("先看填好的例子：", "See a finished example:"), width="content")
+        for k, v in examples.TITLES.items():
+            st.button(T(*v), key=f"ex_{k}", on_click=lambda k=k: load(examples.load(k, ss.lang), STEPS, k))
+
+    st.subheader(T("你在纠结什么？", "What are you stuck on?"))
+    bind(
+        st.text_area, T("用一两句话写下这个决定", "Write the decision in a sentence or two"), "decision", height=90,
+        placeholder=T("例如：未来半年，我要不要换城市工作？", "For example: should I move to another city for work in the next six months?"),
+    )
+    bind(
+        st.segmented_control, T("最晚什么时候必须定？", "When do you have to decide by?"), "deadline",
+        options=["none", "month", "week"], required=True,
+        format_func={"none": T("没有期限", "No deadline"), "month": T("一个月内", "Within a month"), "week": T("一周内", "Within a week")}.get,
+    )
+
+    st.subheader(T("如果什么都不变", "If nothing changes"))
+    bind(st.text_input, T("6 个月后，最可能是什么样？（选填）", "What is life most likely like in 6 months? (optional)"), "baseline_6m")
+    bind(st.text_input, T("2 年后呢？（选填）", "And in 2 years? (optional)"), "baseline_2y")
+
+    st.subheader(T("你现在的状态", "How you are right now"))
+    st.caption(T("状态不稳的时候，打出来的分数也不稳。", "When you are unsettled, your scores will be too."))
+    bind(
+        st.segmented_control, T("最近一周睡得怎么样？", "How have you slept this past week?"), "sleep",
+        options=["good", "ok", "bad"], required=True,
+        format_func={"good": T("不错", "Well"), "ok": T("一般", "So-so"), "bad": T("很差", "Badly")}.get,
+    )
+    bind(
+        st.segmented_control, T("想到这件事时，情绪怎么样？", "How do you feel when you think about this?"), "emotion",
+        options=["calm", "mixed", "intense"], required=True,
+        format_func={"calm": T("平静", "Calm"), "mixed": T("有起伏", "Up and down"), "intense": T("很激烈", "Very intense")}.get,
+    )
+    if ss.doc["emotion"] == "intense" or ss.doc["sleep"] == "bad":
+        bind(
+            st.text_input, T("这一周，你能先稳住哪一件事？（选填）", "What one thing could you steady this week? (optional)"), "stabilizer",
+            placeholder=T("例如：每天 12 点前睡", "For example: in bed by midnight every night"),
+        )
+
+    with st.expander(T("接着上次的存档继续", "Continue from a saved file")):
+        _uploader("up_map", 1, T("选择你下载过的 .json 存档", "Choose a .json file you downloaded"))
+
+
+def _add_option() -> None:
+    ss.doc["options"].append(new_option())
+
+
+def _drop_option(oid: str) -> None:
+    d = ss.doc
+    d["options"] = [o for o in d["options"] if o["id"] != oid]
+    d["scores"].pop(oid, None)
+    if d["gut"] == oid:
+        d["gut"] = None
+
+
+def step_paths() -> None:
+    st.subheader(T("有哪些路可以走？", "Which paths are open?"))
+    st.caption(
+        T(
+            "至少两条，最多六条。维持现状也是一条路，建议留着比较。没写名字的会被忽略。",
+            "At least two, at most six. Keeping things as they are is a path too, and worth comparing. Paths without a name are ignored.",
+        )
+    )
+    opts = ss.doc["options"]
+    for n, o in enumerate(opts, 1):
+        with st.container(border=True):
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                bind(
+                    st.text_input, T(f"路径 {n}", f"Path {n}"), "options", o["id"], "name", max_chars=80,
+                    placeholder=T("给它起个短名字", "Give it a short name"),
+                )
+                st.button(
+                    T("删除", "Remove"), key=f"del_{o['id']}", on_click=_drop_option, args=(o["id"],), disabled=len(opts) <= 2,
+                )
+            bind(st.text_input, T("顺利的话会怎样？", "If it goes well?"), "options", o["id"], "best")
+            bind(st.text_input, T("最坏会怎样？", "If it goes badly?"), "options", o["id"], "worst")
+            bind(
+                st.text_area, T("你自己能控制的动作，一行一个", "Actions you control, one per line"), "options", o["id"], "controls", height=80,
+                placeholder=T("例如：2 周内约 2 个过来人聊聊", "For example: talk to 2 people who have done it within 2 weeks"),
+            )
+    st.button(T("加一条路径", "Add a path"), on_click=_add_option, disabled=len(opts) >= MAX_OPTIONS, key="add_opt")
+
+    named = named_options(ss.doc)
+    if len(named) >= 2:
+        st.subheader(T("先别想理由，你现在最想选哪条？", "Without giving reasons, which one do you want right now?"))
+        st.caption(T("打分之前先记下直觉，后面拿来对照。", "Note your gut feeling before scoring. You will compare it later."))
+        labels = {o["id"]: esc(o["name"]) for o in named}
+        bind(st.pills, T("直觉", "Gut feeling"), "gut", options=list(labels), format_func=lambda i: labels.get(i, ""), label_visibility="collapsed")
+
+
+def _suggestions() -> list[str]:
+    pool = [
+        ("长期选择权", "Long-term options"), ("收入与财务", "Money"), ("成长", "Growth"), ("健康与精力", "Health and energy"),
+        ("家庭与关系", "Family and relationships"), ("自主", "Autonomy"), ("意义感", "Meaning"), ("稳定", "Stability"),
+        ("时间", "Time"), ("兴趣", "Interest"),
+    ]
+    have = {c["name"] for c in ss.doc["criteria"]}
+    return [T(*x) for x in pool if T(*x) not in have]
+
+
+def _add_criterion(key: str) -> None:
+    name = (ss.get(key) or "").strip()[:40]
+    if name and name not in {c["name"] for c in ss.doc["criteria"]} and len(ss.doc["criteria"]) < MAX_CRITERIA:
+        ss.doc["criteria"].append(new_criterion(name))
+    ss[key] = None if key == "crit_pick" else ""
+
+
+def _drop_criterion(cid: str) -> None:
+    ss.doc["criteria"] = [c for c in ss.doc["criteria"] if c["id"] != cid]
+    for row in ss.doc["scores"].values():
+        row.pop(cid, None)
+
+
+def step_criteria() -> None:
+    st.subheader(T("你在意什么？", "What matters to you?"))
+    st.caption(
+        T(
+            "每条标准选一个权重：1 是有更好，5 是没有不行。拉开差距，别都选一样。",
+            "Give each one a weight: 1 is nice to have, 5 is essential. Spread them out rather than marking all the same.",
+        )
+    )
+    crit = ss.doc["criteria"]
+    for c in crit:
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap="small"):
+            st.markdown(f"**{esc(c['name'])}**", width="content")
+            with st.container(horizontal=True, width="content", wrap=False, vertical_alignment="center"):
+                bind(
+                    st.segmented_control, c["name"], "criteria", c["id"], "weight", options=[1, 2, 3, 4, 5], required=True,
+                    label_visibility="collapsed",
+                )
+                st.button(
+                    "", icon=":material/close:", key=f"delc_{c['id']}", on_click=_drop_criterion, args=(c["id"],),
+                    type="tertiary", help=T(f"去掉「{c['name']}」", f"Remove “{c['name']}”"),
+                )
+    if len(crit) < MAX_CRITERIA:
+        st.pills(T("再加一条", "Add another"), _suggestions(), key="crit_pick", on_change=_add_criterion, args=("crit_pick",))
+        st.text_input(
+            T("或者自己写，按回车添加", "Or write your own and press Enter"), key="crit_new", max_chars=40,
+            on_change=_add_criterion, args=("crit_new",),
+        )
+    else:
+        st.caption(T("已经八条了。再多就分不清轻重，先去掉一条再加。", "That is eight. More would blur what matters, so remove one before adding."))
+
+    st.subheader(T("你的底线是什么？", "What are your limits?"))
+    st.caption(
+        T(
+            "不管分数多高都不能碰的事，一行一条。碰到底线的路径不参与排名。",
+            "Things you will not accept however high the score, one per line. A path that crosses one is left out of the ranking.",
+        )
+    )
+    bind(
+        st.text_area, T("底线（选填）", "Limits (optional)"), "limits", height=90, label_visibility="collapsed",
+        placeholder=T("例如：存款不低于 6 个月生活费", "For example: keep at least 6 months of living costs in savings"),
+    )
+
+
+def step_scores() -> None:
+    doc = ss.doc
+    opts, crit = named_options(doc), doc["criteria"]
+    st.subheader(T("给每条路径打分", "Score each path"))
+    if len(opts) < 2 or len(crit) < 2:
+        st.info(T("先要有两条写了名字的路径和两条标准，才能打分。", "You need two named paths and two criteria before scoring."))
+        short = 2 if len(opts) < 2 else 3
+        st.button(T("去补上", "Fill that in"), on_click=go, args=(short,), key="fix_scores")
+        return
+    st.caption(T("一次只看一条标准，把几条路径放在一起比。1 很差，5 很好。", "Take one criterion at a time and compare the paths on it. 1 is poor, 5 is very good."))
+    for c in crit:
+        with st.container(border=True):
+            st.markdown(f"**{esc(c['name'])}**")
+            for o in opts:
+                bind(st.segmented_control, esc(o["name"]), "scores", o["id"], c["id"], options=[1, 2, 3, 4, 5])
+
+    st.subheader(T("再看风险", "Now the risk"))
+    lim = limits(doc)
+    for o in opts:
+        with st.container(border=True):
+            st.markdown(f"**{esc(o['name'])}**")
+            if o["worst"].strip():
+                st.caption(T("你写的最坏情况：", "Your worst case: ") + esc(o["worst"]))
+            bind(st.segmented_control, T("选错了，容易回头吗？1 很难，5 很容易", "If wrong, how easy to undo? 1 very hard, 5 easy"), "options", o["id"], "reversibility", options=[1, 2, 3, 4, 5])
+            bind(st.segmented_control, T("最坏情况有多难承受？1 没什么，5 很难承受", "How hard would the worst case be? 1 mild, 5 very hard"), "options", o["id"], "severity", options=[1, 2, 3, 4, 5])
+            bind(st.segmented_control, T("它有多可能发生？1 不太会，5 很可能", "How likely is it? 1 unlikely, 5 very likely"), "options", o["id"], "likelihood", options=[1, 2, 3, 4, 5])
+            bind(
+                st.segmented_control, T("你给这条路径的分数，依据是什么？", "What are your scores for this path based on?"), "options", o["id"], "confidence",
+                options=["guess", "some", "firsthand"], required=True,
+                format_func={"guess": T("主要靠猜", "Mostly guessing"), "some": T("有些了解", "Some knowledge"), "firsthand": T("亲身或一手信息", "First-hand")}.get,
+            )
+            if lim:
+                bind(st.pills, T("它会碰到哪条底线？没有就不选", "Which limits would it cross? Leave empty if none"), "options", o["id"], "breaks", options=lim, format_func=esc, selection_mode="multi")
+
+    left = sum(m[2].get("n", 0) for m in missing(doc) if m[0] == "scores")
+    if left:
+        st.caption(T(f"还差 {left} 格没选。", f"{left} still to choose."))
+
+
+def _draft(oid: str, days: int) -> None:
+    o = next(x for x in ss.doc["options"] if x["id"] == oid)
+    commit, stop = report.suggest_signals(o, days, ss.lang)
+    for k, v in (("commit", commit), ("stop", stop)):
+        if not o[k].strip():
+            o[k] = v
+            ss.pop(f"{ss.gen}|options|{oid}|{k}|", None)
+
+
+def _signal(o: dict, k: str, label: str, hint: str) -> None:
+    text = bind(st.text_area, label, "options", o["id"], k, height=80, placeholder=hint)
+    gaps = signal_gaps(text or "")
+    if gaps and gaps != ["empty"]:
+        need = T("和", " and ").join({"number": T("数字", "a number"), "time": T("期限", "a time limit")}[g] for g in gaps)
+        st.caption(T(f"加上{need}，到时候才好判断。", f"Add {need}, so you can tell when it happens."))
+
+
+def step_signals() -> None:
+    doc = ss.doc
+    r = analyze(doc)
+    st.subheader(T("什么会让你继续，什么会让你停？", "What would make you continue, and what would make you stop?"))
+    st.caption(
+        T(
+            "趁现在冷静，先写好。到时候就照着它判断，不用再纠结一遍。",
+            "Write this now, while you are calm. Later you judge by it instead of agonising again.",
+        )
+    )
+    opts = named_options(doc)
+    if r and r.lead:
+        ids = [x.id for x in (r.target, r.lead, r.second) if x and not x.status_quo]
+        ids = list(dict.fromkeys(ids)) or [r.lead.id]
+        opts = [next(o for o in opts if o["id"] == i) for i in ids]
+        st.caption(T("只需要写排在前面、需要去试的路径。", "You only need this for the leading paths that call for a test."))
+    if not opts:
+        st.info(T("还没有写了名字的路径。", "There are no named paths yet."))
+        st.button(T("去写路径", "Add paths"), on_click=go, args=(2,), key="fix_signals")
+    for o in opts:
+        with st.container(border=True):
+            st.markdown(f"**{esc(o['name'])}**")
+            _signal(o, "commit", T("看到什么，就继续加码？", "What would make you commit further?"), T("例如：3 周内拿到 3 个面试", "For example: 3 interviews within 3 weeks"))
+            _signal(o, "stop", T("看到什么，就停下或换路？", "What would make you stop or switch?"), T("例如：投了 40 份没有 1 个面试", "For example: 40 applications and not 1 interview"))
+            if not o["commit"].strip() or not o["stop"].strip():
+                st.button(T("帮我起草空着的", "Draft the empty ones"), key=f"draft_{o['id']}", on_click=_draft, args=(o["id"], r.days if r else 14))
+
+    st.subheader(T("最后两个问题", "Two last questions"))
+    bind(
+        st.segmented_control, T("哪种后悔更难受？", "Which regret would be harder?"), "regret", options=["not_trying", "failing", "same"],
+        format_func={"not_trying": T("没去试", "Not having tried"), "failing": T("试了却失败", "Trying and failing"), "same": T("差不多", "About the same")}.get,
+    )
+    bind(
+        st.text_input, T("通过这个决定，你想成为什么样的人？（选填）", "Who do you want to become through this decision? (optional)"), "identity",
+    )
+
+
+def _save_file() -> bytes:
+    return json.dumps(ss.doc, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _restart() -> None:
+    load(blank(ss.lang))
+
+
+def step_result() -> None:
+    doc = ss.doc
+    gaps = missing(doc)
+    r = analyze(doc)
+    if r is None:
+        st.subheader(T("还差一点就能看结果", "Almost there"))
+        text = {
+            "decision": T("写下你要做的决定", "Write down the decision"),
+            "options": T("至少写两条路径的名字", "Name at least two paths"),
+            "criteria": T("至少留两条标准", "Keep at least two criteria"),
+        }
+        for n, (code, step, info) in enumerate(gaps):
+            label = text.get(code) or T(f"「{info.get('name')}」还差 {info.get('n')} 格没选", f"“{info.get('name')}” has {info.get('n')} left to choose")
+            st.button(esc(label), on_click=go, args=(step,), key=f"gap_{n}", icon=":material/edit:")
+        return
+
+    now = today()
+    title, body = report.verdict(doc, r, ss.lang)
+    if doc["decision"].strip():
+        st.caption(esc(doc["decision"]))
+    st.html(f"<h2 class='dm-verdict' style='padding:0'>{parts.escape(title)}</h2><p class='dm-lede'>{parts.escape(body)}</p>")
+    parts.decision_map(r)
+    parts.path_table(r)
+
+    found = report.notes(doc, r, ss.lang)
+    if found:
+        st.subheader(T("值得留意", "Worth noticing"))
+        parts.bullet_list(found)
+
+    st.subheader(T("接下来做什么", "What to do next"))
+    steps = report.plan(doc, r, ss.lang, now)
+    parts.timeline(steps)
+    st.download_button(
+        T("加到日历", "Add to calendar"), report.to_ics(steps, doc["decision"]).encode(), "decision_plan.ics", "text/calendar",
+        on_click="ignore", icon=":material/event:", key="dl_ics",
+    )
+
+    if r.verdict not in ("weak", "blocked", "steady", "stay"):
+        _signals_summary(doc, r)
+
+    with st.expander(T("看每一项打分", "See every score")):
+        parts.score_table(doc, r)
+
+    st.subheader(T("给你的提醒", "Worth remembering"))
+    for c in playbook.pick(triggers(doc, r), ss.lang):
+        with st.container(border=True):
+            st.markdown(f"**{c['title']}**")
+            st.markdown(c["text"])
+            st.caption(T("为什么给你这条：", "Why you see this: ") + c["why"])
+
+    st.subheader(T("带走", "Take it with you"))
+    memo = report.blocks(doc, r, ss.lang, now)
+    stamp = now.strftime("%Y%m%d")
+    with st.container(horizontal=True):
+        st.download_button(T("存档，复盘时用", "Save file for review"), _save_file(), f"decision_{stamp}.json", "application/json", on_click="ignore", type="primary", key="dl_json")
+        st.download_button(T("备忘录（网页，可打印）", "Memo (web page, printable)"), report.to_html(memo, ss.lang).encode(), f"decision_memo_{stamp}.html", "text/html", on_click="ignore", key="dl_html")
+        st.download_button(T("备忘录（Markdown）", "Memo (Markdown)"), report.to_markdown(memo).encode(), f"decision_memo_{stamp}.md", "text/markdown", on_click="ignore", key="dl_md")
+    with st.container(horizontal=True):
+        st.button(T("回去改分数", "Change scores"), on_click=go, args=(4,), key="to_scores")
+        with st.popover(T("重新开始", "Start over")):
+            st.markdown(T("现在填的内容会清空。", "Everything you entered will be cleared."))
+            st.button(T("清空并重新开始", "Clear and start over"), on_click=_restart, key="restart")
+
+
+def _signals_summary(doc: dict, r: Result) -> None:
+    st.subheader(T("你的证据门槛", "Your signals"))
+    o = report.target(doc, r)
+    if not (o["commit"].strip() or o["stop"].strip()):
+        st.markdown(T(f"「{esc(o['name'])}」还没有写继续和停下的信号。", f"“{esc(o['name'])}” has no signals yet."))
+        st.button(T("现在写", "Write them now"), on_click=go, args=(5,), key="to_signals")
+        return
+    st.markdown(f"**{T('继续', 'Continue if')}**  \n{esc(o['commit']) or '–'}")
+    st.markdown(f"**{T('停下', 'Stop if')}**  \n{esc(o['stop']) or '–'}")
+
+
+# ---------- review ----------
+
+
+def _save_review() -> None:
+    g = ss.gen
+    ss.doc["reviews"].append(
+        {
+            "date": today().isoformat(),
+            "decision": ss[f"rv_dec{g}"],
+            "happened": (ss.get(f"rv_hap{g}") or "").strip(),
+            "learned": (ss.get(f"rv_learn{g}") or "").strip(),
+        }
+    )
+    for k in ("rv_c", "rv_s", "rv_proc", "rv_res", "rv_dec", "rv_hap", "rv_learn"):
+        ss.pop(f"{k}{g}", None)
+    ss.review_saved = True
+
+
+def page_review() -> None:
+    doc, g = ss.doc, ss.gen
+    r = analyze(doc)
+    st.subheader(T("回头看这个决定", "Look back at this decision"))
+    if r is None or r.lead is None:
+        st.markdown(T("打开当时下载的存档，对照你自己写的信号，决定加码、调整还是停下。", "Open the file you saved and hold what happened against the signals you wrote."))
+        _uploader("up_review", STEPS, T("选择你的 .json 存档", "Choose your .json file"))
+        return
+
+    o = report.target(doc, r)
+    st.markdown(esc(doc["decision"]))
+    st.markdown(T(f"当时要走的是「{esc(o['name'])}」。", f"The path to act on was “{esc(o['name'])}”."))
+    with st.expander(T("换一个存档", "Open a different file")):
+        _uploader("up_review", STEPS, T("选择你的 .json 存档", "Choose your .json file"))
+
+    yn = {"yes": T("出现了", "Yes"), "partly": T("部分", "Partly"), "no": T("没有", "No")}
+    st.markdown(f"**{T('继续的信号', 'Signal to continue')}**  \n{esc(o['commit']) or T('（当时没有写）', '(None written)')}")
+    c = st.segmented_control(T("它出现了吗？", "Did it happen?"), list(yn), format_func=yn.get, key=f"rv_c{g}")
+    st.markdown(f"**{T('停下的信号', 'Signal to stop')}**  \n{esc(o['stop']) or T('（当时没有写）', '(None written)')}")
+    s = st.segmented_control(T("它出现了吗？", "Did it happen?") + " ", list(yn), format_func=yn.get, key=f"rv_s{g}")
+
+    if c and s:
+        if s == "yes" and c == "yes":
+            msg = T("两个信号同时出现，说明当初的门槛写得不够清楚。先改门槛，再试一轮。", "Both signals showed up, so the signals were not clear enough. Rewrite them and run one more round.")
+        elif s == "yes":
+            msg = T("停下的信号出现了。这是你冷静时给自己定的规则，照它做。停下不等于失败，是实验给出了答案。", "The stop signal showed up. You set this rule while calm, so follow it. Stopping is not failing. The test gave you an answer.")
+        elif c == "yes":
+            msg = T("继续的信号出现了，停下的没有。可以加码，同时写下一轮的新门槛。", "The signal to continue showed up and the stop signal did not. Commit further, and write new signals for the next round.")
+        else:
+            msg = T("信号还不明确。别只是延长时间，改一个地方再试：动作更小、反馈更快，或者换个人问。", "No clear signal yet. Do not just extend the time. Change one thing: a smaller action, faster feedback, or someone else to ask.")
+        st.info(msg)
+
+    st.subheader(T("把过程和结果分开看", "Separate the process from the outcome"))
+    proc = st.segmented_control(
+        T("以当时能知道的信息，那个决定做得合理吗？", "Given what you could have known then, was it a sound decision?"), ["good", "bad"],
+        format_func={"good": T("合理", "Yes"), "bad": T("漏了该查的", "I missed something")}.get, key=f"rv_proc{g}",
+    )
+    res = st.segmented_control(
+        T("结果怎么样？", "How did it turn out?"), ["good", "bad"],
+        format_func={"good": T("好", "Well"), "bad": T("不好", "Badly")}.get, key=f"rv_res{g}",
+    )
+    if proc and res:
+        st.info(
+            {
+                ("good", "good"): T("想得清楚，结果也好。把这次的做法留下来，下次照用。", "Sound decision, good outcome. Keep what you did and use it again."),
+                ("good", "bad"): T("决定没有错，是运气不好。别因为这次的结果，就丢掉好的方法。", "The decision was sound and luck was not. Do not drop a good method because of one result."),
+                ("bad", "good"): T("这次是运气好。结果掩盖了漏洞，下次未必。把漏掉的那一步写下来。", "You were lucky. The outcome hides a gap that may cost you next time. Write down the step you missed."),
+                ("bad", "bad"): T("代价已经付了，别浪费它。写下一个下次一定会先查的问题。", "You have already paid for this one, so use it. Write down one question you will always check next time."),
+            }[(proc, res)]
+        )
+
+    st.text_area(T("实际发生了什么？", "What actually happened?"), key=f"rv_hap{g}", height=90)
+    st.text_area(T("下次会做的一点不同（选填）", "One thing you will do differently (optional)"), key=f"rv_learn{g}", height=70)
+    names = {k: T(*v) for k, v in report.DECISIONS.items()}
+    dec = st.segmented_control(T("现在决定", "Your decision now"), list(names), format_func=names.get, key=f"rv_dec{g}")
+    st.button(T("记下这次复盘", "Record this review"), type="primary", disabled=not dec, on_click=_save_review, key="rv_save")
+
+    if doc["reviews"]:
+        st.subheader(T("复盘记录", "Reviews"))
+        parts.bullet_list([report.review_line(x, ss.lang) for x in doc["reviews"]])
+        if ss.pop("review_saved", False):
+            st.success(T("已记下。下载新存档，这条记录才会留下来。", "Recorded. Download the new file to keep it."))
+        with st.container(horizontal=True):
+            st.download_button(
+                T("下载新存档", "Download the new file"), _save_file(), f"decision_{today():%Y%m%d}.json", "application/json",
+                on_click="ignore", key="dl_review",
+            )
+            st.button(T("更新打分，再看一次地图", "Update scores and see the map again"), on_click=_show_map, args=(4,), key="rv_again")
+
+
+# ---------- how it works ----------
+
+
+def page_how() -> None:
+    st.subheader(T("结果是怎么来的", "Where the result comes from"))
+    st.markdown(
+        T(
+            f"""
+全部是看得见的算术，没有用 AI 猜你的想法。
+
+**得分。** 每条标准的 1 到 5 分按权重平均，再换算成 0 到 100。
+
+**排第一的比例。** 你的权重和打分都不会刚好准确，所以程序把它们随机晃动 {RUNS:,} 次，数一数每条路径有多少次排第一。分数越是靠猜，晃动越大。它说的是你的结论稳不稳，不是成功的概率。
+
+**底线。** 会碰到底线的路径仍显示在图上，但不参与排名。
+
+**风险。** 最坏情况的严重程度乘以可能性，满分 25，到 12 算偏高。
+
+**结论。** 按下面的顺序判断，遇到第一个符合的就停：
+
+1. 所有路径都碰到底线：先找新路径
+2. 睡眠或情绪不稳，而领先的路径难回头或风险偏高：先稳住
+3. 最高分低于 45：现有路径都不够好
+4. 维持现状至少 {CLEAR_WIN:.0%} 的次数排第一：主动选择维持现状
+5. 其他路径这样领先，不难回头且风险不高：可以动手
+6. 同样领先，但难回头或风险偏高：先小规模验证
+7. 前两名接近，都容易回头、风险不高：选更想做的那条
+8. 其他情况：还分不出高下，去查证
+
+这些分界线是经验值，不是科学常数。结果和你的感觉不一样时，那个不一样本身就是有用的信息。
+""",
+            f"""
+It is all visible arithmetic. No AI guesses what you think.
+
+**Score.** Your 1 to 5 marks are averaged by weight and rescaled to 0 to 100.
+
+**Share in first place.** Your weights and marks are never exactly right, so the app shakes them at random {RUNS:,} times and counts how often each path comes first. The more you were guessing, the harder it shakes. This tells you how stable your conclusion is. It is not a chance of success.
+
+**Limits.** A path that crosses a limit stays on the map but is left out of the ranking.
+
+**Risk.** Severity of the worst case times its likelihood, out of 25. From 12 up counts as high.
+
+**Verdict.** Checked in this order, stopping at the first match:
+
+1. Every path crosses a limit: find a new path
+2. Sleep or mood is unsettled and the leader is hard to undo or risky: steady yourself first
+3. The best score is under 45: no path is good enough
+4. Keeping things as they are comes first at least {CLEAR_WIN:.0%} of the time: stay, on purpose
+5. Another path leads that clearly, is not hard to undo and not risky: go ahead
+6. Same, but hard to undo or risky: test it small first
+7. The top two are close, both easy to undo and low risk: take the one you want more
+8. Anything else: too close to call, go and find out
+
+These cut-offs are rules of thumb, not scientific constants. When the result disagrees with your feeling, that disagreement is useful in itself.
+""",
+        )
+    )

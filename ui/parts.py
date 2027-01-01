@@ -1,0 +1,221 @@
+"""Look and charts."""
+from __future__ import annotations
+
+from html import escape
+from urllib.parse import quote
+
+import altair as alt
+import streamlit as st
+
+from core.analysis import Result
+from core.model import score
+from core.report import pct
+from ui.state import T
+
+INK, SOFT, LEAD, OTHER = "#16303F", "#4C6675", "#A3195B", "#4A7389"
+WATER, SHALLOW, SHOAL, LINE = "#CFE6EE", "#EAF3F6", "#F7EBC6", "#B9D2DB"
+
+# Depth contours, drawn once by hand: the app's only decoration.
+_CONTOURS = quote(
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 700 180' preserveAspectRatio='xMaxYMid slice' fill='none' stroke='#9CC4D2' stroke-width='1'>"
+    "<path fill='#F7EBC6' stroke='#D9C27A' d='M610 62c22-14 54-8 62 14s-10 44-38 46-52-12-50-32c1-12 14-21 26-28z'/>"
+    "<path d='M598 42c34-20 84-10 94 24s-18 70-62 72-76-22-72-52c3-20 22-33 40-44z'/>"
+    "<path d='M584 22c46-26 116-12 130 36s-26 98-88 100-104-32-98-74c4-28 32-47 56-62z'/>"
+    "<path d='M566 0c60-32 152-14 168 50s-36 128-116 130-136-44-128-98c5-38 44-62 76-82z'/>"
+    "<path d='M540-26c78-38 196-12 214 72s-50 164-150 164-172-58-160-130c8-48 56-82 96-106z'/>"
+    "<path d='M508-58c98-42 250-4 268 98s-70 206-194 200-210-76-192-164c12-58 70-108 118-134z'/></svg>"
+)
+
+
+CSS = f"""<style>
+.stMainBlockContainer{{max-width:46rem;padding-top:1.25rem;padding-bottom:5rem}}
+[data-testid="stHeader"]{{background:transparent}}
+h1,h2,h3{{letter-spacing:0!important}}
+[data-testid="stHeading"] h3{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.35rem;line-height:1.45;padding:1rem 0 .25rem}}
+.st-key-step_pick button{{min-width:0;flex:1 1 0;padding-left:.15rem;padding-right:.15rem;white-space:nowrap}}
+.st-key-step_pick [role=radiogroup]{{flex-wrap:nowrap}}
+.dm-band{{position:relative;overflow:hidden;background:{SHALLOW};border-radius:.3rem;padding:1.6rem 1.4rem 1.5rem;margin-bottom:.25rem}}
+.dm-band:not(.dm-small){{background:{SHALLOW} url("data:image/svg+xml,{_CONTOURS}") right -2rem center/cover no-repeat}}
+.dm-name{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;color:{INK};font-size:1.9rem;line-height:1.3;margin:0}}
+.dm-tag{{color:{INK};margin:.35rem 0 0;max-width:27rem;line-height:1.65}}
+.dm-small .dm-name{{font-size:1.15rem}}.dm-small{{padding:.7rem 1rem}}
+.dm-verdict{{font-family:'Noto Serif SC','Songti SC','Noto Serif CJK SC',serif;font-weight:600;font-size:1.75rem;line-height:1.4;color:{INK};margin:.25rem 0 .5rem;text-wrap:balance}}
+.dm-lede{{font-size:1.05rem;line-height:1.8;margin:0 0 .5rem}}
+.dm-rows{{width:100%;border-collapse:collapse;font-size:.95rem}}
+.dm-rows th{{font-weight:400;color:{SOFT};text-align:left;font-size:.85rem;padding:.3rem .5rem .3rem 0;border:0;border-bottom:1px solid {LINE}}}
+.dm-rows td{{padding:.6rem .5rem .6rem 0;border:0;border-bottom:1px solid #DDE9EE;vertical-align:middle}}
+.dm-num{{font-variant-numeric:tabular-nums;white-space:nowrap}}
+.dm-dot{{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:50%;color:#fff;font-size:.82rem;font-weight:600;margin-right:.55rem;flex:none}}
+.dm-path{{display:flex;align-items:center;line-height:1.4}}
+.dm-path small{{display:block;color:{SOFT};font-size:.82rem}}
+.dm-bar{{display:flex;align-items:center;gap:.5rem;min-width:7rem}}
+.dm-bar i{{display:block;height:.7rem;border-radius:0 4px 4px 0;min-width:2px}}
+.dm-heat{{border-collapse:separate;border-spacing:2px;width:100%;font-size:.92rem}}
+.dm-heat th{{font-weight:400;color:{SOFT};text-align:left;padding:.35rem .4rem;border:0;vertical-align:bottom;font-size:.85rem}}
+.dm-heat td{{padding:.45rem .4rem;border:0;text-align:center;font-variant-numeric:tabular-nums}}
+.dm-heat td:first-child{{text-align:left}}
+.dm-scroll{{overflow-x:auto}}
+.dm-steps{{list-style:none;margin:0!important;padding:0!important}}
+.dm-steps li{{display:grid;grid-template-columns:5.2rem 1fr;gap:.5rem;padding:.6rem 0;margin:0!important;border-bottom:1px solid #DDE9EE;line-height:1.6}}
+.dm-steps time{{color:{SOFT};font-variant-numeric:tabular-nums}}
+.dm-list{{margin:0!important;padding-left:1.15rem!important}}.dm-list li{{line-height:1.75;margin:.35rem 0}}
+@media (max-width:640px){{
+ .st-key-step_pick button,.st-key-step_pick button p{{font-size:.84rem}}
+ .dm-tag{{max-width:15.5rem}}.dm-band:not(.dm-small){{background-position:right -6.5rem center}}
+ .stMainBlockContainer{{padding-left:1rem;padding-right:1rem}}
+ .dm-name{{font-size:1.6rem}}.dm-verdict{{font-size:1.45rem}}.dm-bar{{min-width:5.2rem}}
+}}
+</style>"""
+
+
+def band(small: bool) -> None:
+    name = T("决策地图", "Decision Mapping Lite")
+    tag = T(
+        "把一个纠结的选择，变成一张看得懂的图，和一件两周内能做的事。",
+        "Turn a choice you are stuck on into a map you can read and one thing to do in the next two weeks.",
+    )
+    st.html(
+        f"<div class='dm-band{' dm-small' if small else ''}'>"
+        f"<div><h1 class='dm-name' style='padding:0'>{name}</h1>{'' if small else f'<p class=dm-tag>{tag}</p>'}</div></div>"
+    )
+
+
+def color(r: Result, oid: str) -> str:
+    return LEAD if r.lead and r.lead.id == oid else OTHER
+
+
+def decision_map(r: Result) -> None:
+    """Score against ease of undoing. Numbers match the list below the chart."""
+    spread: dict[int, list] = {}
+    for x in sorted(r.rows, key=lambda x: x.number):
+        spread.setdefault(x.reversibility, []).append(x)
+    data = []
+    for x in r.rows:
+        mates = spread[x.reversibility]
+        data.append(
+            {
+                "x": x.reversibility + (mates.index(x) - (len(mates) - 1) / 2) * 0.3,
+                "y": round(x.score),
+                "low": round(x.low),
+                "high": round(x.high),
+                "n": str(x.number),
+                "name": x.name,
+                "color": color(r, x.id),
+                "undo": f"{x.reversibility} / 5",
+                "range": f"{x.low:.0f}–{x.high:.0f}",
+                "win": pct(x.win),
+            }
+        )
+    lo, mid, hi = 0.4, 3.0, 5.6
+    zones = [
+        {"x": lo, "x2": mid, "y": 50, "y2": 100, "c": SHALLOW, "t": T("先小规模验证", "Test it small first")},
+        {"x": mid, "x2": hi, "y": 50, "y2": 100, "c": WATER, "t": T("可以动手", "Go ahead")},
+        {"x": lo, "x2": mid, "y": 0, "y2": 50, "c": SHOAL, "t": T("避开", "Steer clear")},
+        {"x": mid, "x2": hi, "y": 0, "y2": 50, "c": SHALLOW, "t": T("顺手试试也行", "Cheap to try")},
+    ]
+    sx = alt.Scale(domain=[lo, hi], nice=False)
+    sy = alt.Scale(domain=[0, 100], nice=False)
+    z = alt.Chart(alt.Data(values=zones))
+    tiles = z.mark_rect(stroke="#fff", strokeWidth=2).encode(
+        x=alt.X(
+            "x:Q",
+            scale=sx,
+            axis=alt.Axis(
+                values=[1, 5],
+                labelExpr=f"datum.value == 1 ? '{T('很难回头', 'Hard to undo')}' : '{T('容易回头', 'Easy to undo')}'",
+                title=None, grid=False, ticks=False, domain=False, labelColor=SOFT, labelFontSize=13, labelPadding=8, labelAngle=0,
+                labelFlush=False, labelOverlap=False, labelLimit=140,
+            ),
+        ),
+        x2="x2:Q",
+        y=alt.Y(
+            "y:Q",
+            scale=sy,
+            axis=alt.Axis(values=[0, 50, 100], title=T("得分", "Score"), titleColor=SOFT, titleFontWeight="normal", titleFontSize=13,
+                          grid=False, ticks=False, domain=False, labelColor=SOFT, labelFontSize=12),
+        ),
+        y2="y2:Q",
+        color=alt.Color("c:N", scale=None),
+    )
+    names = z.mark_text(align="left", baseline="top", dx=8, dy=8, fontSize=13, color=SOFT).encode(
+        x=alt.X("x:Q", scale=sx), y=alt.Y("y2:Q", scale=sy), text="t:N"
+    )
+    base = alt.Chart(alt.Data(values=data)).encode(
+        x=alt.X("x:Q", scale=sx),
+        tooltip=[
+            alt.Tooltip("name:N", title=T("路径", "Path")),
+            alt.Tooltip("y:Q", title=T("得分", "Score")),
+            alt.Tooltip("range:N", title=T("大致范围", "Likely range")),
+            alt.Tooltip("undo:N", title=T("容易回头", "Ease of undoing")),
+            alt.Tooltip("win:N", title=T("排第一的比例", "Share in first place")),
+        ],
+    )
+    c = alt.Color("color:N", scale=None)
+    rng = base.mark_rule(strokeWidth=2).encode(y=alt.Y("low:Q", scale=sy), y2="high:Q", color=c)
+    dots = base.mark_circle(size=620, opacity=1, stroke="#fff", strokeWidth=2).encode(y=alt.Y("y:Q", scale=sy), color=c)
+    nums = base.mark_text(color="#fff", fontSize=14, fontWeight=600, baseline="middle", dy=1).encode(y=alt.Y("y:Q", scale=sy), text="n:N")
+    st.altair_chart(
+        alt.layer(tiles, names, rng, dots, nums).properties(height=340).configure_view(stroke=None),
+        width="stretch",
+        theme=None,
+        alt=T("决策地图：每条路径的得分和回头难易", "Decision map: score against ease of undoing for each path"),
+    )
+    st.caption(
+        T(
+            "圆点上的竖线是分数的大致范围：打分越没把握，线越长。",
+            "The vertical line on each dot is the likely range of its score. The less sure your scores, the longer the line.",
+        )
+    )
+
+
+def path_table(r: Result) -> None:
+    rows = []
+    for x in sorted(r.rows, key=lambda x: (bool(x.blocked), -x.score)):
+        c = color(r, x.id)
+        sub = (
+            f"<small>{T('会碰到底线：', 'Crosses a limit: ')}{escape(T('、', ', ').join(x.blocked))}</small>" if x.blocked else ""
+        )
+        rows.append(
+            f"<tr><td><div class='dm-path'><span class='dm-dot' style='background:{c}'>{x.number}</span>"
+            f"<span>{escape(x.name)}{sub}</span></div></td><td class='dm-num'>{x.score:.0f}</td>"
+            f"<td><div class='dm-bar dm-num'><i style='width:{x.win * 4:.2f}rem;background:{c}'></i>{pct(x.win)}</div></td></tr>"
+        )
+    st.html(
+        f"<table class='dm-rows'><thead><tr><th>{T('路径', 'Path')}</th><th>{T('得分', 'Score')}</th>"
+        f"<th>{T('排第一的比例', 'Share in first place')}</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+_HEAT = {1: "#FFFFFF", 2: "#EAF3F6", 3: "#C5DFE8", 4: "#8DBCCD", 5: "#2F6F89"}
+
+
+def score_table(doc: dict, r: Result) -> None:
+    head = "".join(f"<th>{escape(x.name)}</th>" for x in r.rows)
+    body = ""
+    for c in sorted(doc["criteria"], key=lambda c: -c["weight"]):
+        cells = ""
+        for x in r.rows:
+            s = score(doc, x.id, c["id"])
+            cells += f"<td style='background:{_HEAT[s]};color:{'#fff' if s == 5 else INK}'>{s}</td>"
+        body += f"<tr><td>{escape(c['name'])} ×{c['weight']}</td>{cells}</tr>"
+    body += f"<tr><td>{T('风险（满 25）', 'Risk (max 25)')}</td>" + "".join(f"<td>{x.risk}</td>" for x in r.rows) + "</tr>"
+    st.html(f"<div class='dm-scroll'><table class='dm-heat'><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def bullet_list(items: list[str]) -> None:
+    st.html("<ul class='dm-list'>" + "".join(f"<li>{escape(x)}</li>" for x in items) + "</ul>")
+
+
+def timeline(steps: list[tuple]) -> None:
+    def day(d):
+        return T(f"{d.month}月{d.day}日", f"{d:%b} {d.day}")
+
+    st.html("<ol class='dm-steps'>" + "".join(f"<li><time>{day(d)}</time><span>{escape(t)}</span></li>" for d, t in steps) + "</ol>")
+
+
+def scroll_top(token: int) -> None:
+    """After a step change, start the new step at its top (phones would otherwise stay at the bottom)."""
+    st.html(
+        f"<script>/*{token}*/(document.querySelector('[data-testid=\"stMain\"]')||document.scrollingElement).scrollTo(0,0)</script>",
+        unsafe_allow_javascript=True,
+    )
