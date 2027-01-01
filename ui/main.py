@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import streamlit as st
 
@@ -18,7 +18,7 @@ esc = report.md_escape
 def today() -> date:
     """The visitor's date, not the server's."""
     try:
-        return (datetime.now(UTC) - timedelta(minutes=st.context.timezone_offset or 0)).date()
+        return (datetime.now(timezone.utc) - timedelta(minutes=st.context.timezone_offset or 0)).date()
     except Exception:
         return date.today()
 
