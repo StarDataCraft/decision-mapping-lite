@@ -23,6 +23,7 @@ MODELS = (
     ("qwen/qwen3.8-27b", {"reasoning_effort": "low", "reasoning_format": "hidden"}),
     ("openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False}),
 )
+NAMES = {"qwen/qwen3.8-27b": "Qwen3.8", "openai/gpt-oss-120b": "GPT-OSS"}
 PER_VISIT = 5
 PER_DAY = 180  # the free plan allows 100 a day for each model
 
@@ -51,10 +52,11 @@ def _take_turn() -> bool:
         return True
 
 
-def _ask(doc: dict, lang: str, key: str) -> tuple[str, list[dict]]:
-    """("ok" | "care" | "busy" | "down", items). Never logs what the visitor wrote."""
+def _ask(doc: dict, lang: str, key: str) -> tuple[str, list[dict], str]:
+    """("ok" | "care" | "busy" | "down", items, model). Logs model, status and counts, never what was written."""
     busy = False
     for model, extra in MODELS:
+        dropped: list[str] = []
         try:
             res = requests.post(
                 URL,
@@ -66,18 +68,20 @@ def _ask(doc: dict, lang: str, key: str) -> tuple[str, list[dict]]:
                 timeout=40,
             )
             if res.status_code == 429:
+                print(f"reader: {model} 429", flush=True)
                 busy = True
                 continue
             res.raise_for_status()
-            care, items = reader.parse(res.json()["choices"][0]["message"]["content"], doc)
+            care, items = reader.parse(res.json()["choices"][0]["message"]["content"], doc, dropped)
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, RecursionError) as e:
-            print(f"reader: {model} {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}")
+            print(f"reader: {model} {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}", flush=True)
             continue
+        print(f"reader: {model} kept {len(items)} dropped {' '.join(dropped) or 0}", flush=True)
         if care:
-            return "care", []
+            return "care", [], model
         if items:
-            return "ok", items
-    return ("busy" if busy else "down"), []
+            return "ok", items, model
+    return ("busy" if busy else "down"), [], ""
 
 
 def _mark(doc: dict, lang: str) -> str:
@@ -90,8 +94,8 @@ def _read() -> None:
         ss.reading = {"mark": mark, "state": "spent", "items": []}
         return
     ss.readings = ss.get("readings", 0) + 1
-    state, items = _ask(ss.doc, ss.lang, _key())
-    ss.reading = {"mark": mark, "state": state, "items": items}
+    state, items, model = _ask(ss.doc, ss.lang, _key())
+    ss.reading = {"mark": mark, "state": state, "items": items, "model": model}
 
 
 def _keep_step(text: str) -> None:
@@ -136,8 +140,10 @@ def section(where: str) -> None:
                 )
             elif x["kind"] == "path" and len(doc["options"]) < MAX_OPTIONS:
                 st.button(T("加成一条路，再比一比", "Add it as a path and compare"), key=f"path_{where}_{n}", on_click=_keep_path, args=(x["title"],))
+        name = NAMES.get(now.get("model", ""))
+        by = (f"（{name}）", f" ({name})") if name else ("", "")
         st.caption(
-            T("这是 AI 读完以后挑的，可能看走眼。觉得不对，就信你自己。", "An AI picked these out and may have misread you. Where it feels wrong, trust yourself.")
+            T(f"这是 AI{by[0]}读完以后挑的，可能看走眼。觉得不对，就信你自己。", f"An AI{by[1]} picked these out and may have misread you. Where it feels wrong, trust yourself.")
         )
         return
     st.markdown(
