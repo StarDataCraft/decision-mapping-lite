@@ -199,7 +199,7 @@ def material(doc: dict, lang: str) -> str:
     add(p("他在纠结的事", "What they are stuck on"), doc["decision"])
     for x in doc["asked"]:
         if x["a"].strip():
-            out.append(p(f"问他：{x['q']}　他答：{_cut(x['a'], 400)}", f"Asked: {x['q']} They answered: {_cut(x['a'], 400)}"))
+            out.append(p(f"问写的人：{x['q']}　写的人答：{_cut(x['a'], 400)}", f"Asked: {x['q']} They answered: {_cut(x['a'], 400)}"))
     if doc["kind"] in _KIND_NOTE:
         out.append(_KIND_NOTE[doc["kind"]][0 if zh else 1])
     add(p("现在普通的一天", "An ordinary day now"), doc["today"], 700)
@@ -335,9 +335,9 @@ def sort_messages(doc: dict, lang: str) -> list[dict]:
         said.append(("他现在普通的一天：" if zh else "An ordinary day now: ") + _cut(doc["today"], 700))
     for x in doc["asked"]:
         if x["a"].strip():
-            said.append(f"{'你问过他：' if zh else 'You asked: '}{x['q']}\n{'他答：' if zh else 'They answered: '}{_cut(x['a'], 600)}")
+            said.append(f"{'（上一轮你问写这段话的人：' if zh else '(Last time you asked the writer: '}{x['q']}{'）' if zh else ')'}\n{'写这段话的人自己补充：' if zh else 'The writer added: '}{_cut(x['a'], 600)}")
     if any(x["a"].strip() for x in doc["asked"]):
-        said.append("把他的回答也算进去，重新理一遍。ask 换一个更往里走的新问题。" if zh else "Take the answers in and sort it out again. Make ask a new question that goes one step further.")
+        said.append("把补充的内容也算进去，重新理一遍。补充的话是写的人自己说的，不是文中别人说的。ask 换一个更往里走的新问题。" if zh else "Take in what was added, which is the writer speaking and no one else in the story, and sort it out again. Make ask a new question that goes one step further.")
     return [{"role": "system", "content": _SORT_ZH if zh else _SORT_EN}, {"role": "user", "content": "\n\n".join(said)}]
 
 
