@@ -1,0 +1,19 @@
+[theme]
+base = "light"
+primaryColor = "#A3195B"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EAF3F6"
+textColor = "#16303F"
+borderColor = "#B9D2DB"
+linkColor = "#A3195B"
+blueBackgroundColor = "#EAF3F6"
+blueTextColor = "#16303F"
+baseRadius = "0.3rem"
+showWidgetBorder = true
+headingFont = "'Noto Serif SC':https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600&display=swap, 'Songti SC', 'Noto Serif CJK SC', serif"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

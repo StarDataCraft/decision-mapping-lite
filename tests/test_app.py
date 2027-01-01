@@ -1,0 +1,104 @@
+import os
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def start(script="app.py"):
+    at = AppTest.from_file(os.path.join(ROOT, script), default_timeout=30).run()
+    assert not at.exception
+    return at
+
+
+def click(at, key):
+    at.button(key=key).click().run()
+    assert not at.exception
+    return at
+
+
+def doc(at):
+    return at.session_state["doc"]
+
+
+@pytest.mark.parametrize("script,lang", [("app.py", "zh"), ("app_en.py", "en")])
+def test_every_page_opens_in_both_languages(script, lang):
+    at = start(script)
+    assert at.session_state["lang"] == lang
+    for ex in ("ex_phd", "ex_startup"):
+        at.session_state["step"] = 1
+        at.run()
+        click(at, ex)
+        for step in range(1, 7):
+            at.session_state["step"] = step
+            at.run()
+            assert not at.exception
+    for view in ("review", "how"):
+        at.session_state["view"] = view
+        at.run()
+        assert not at.exception
+
+
+def test_what_you_type_survives_moving_between_steps():
+    at = start()
+    at.text_area[0].set_value("换城市吗").run()
+    click(at, "next")
+    click(at, "back")
+    assert at.text_area[0].value == "换城市吗" == doc(at)["decision"]
+
+
+def test_removing_a_path_removes_that_path():
+    at = start()
+    click(at, "next")
+    click(at, "add_opt")
+    boxes = [t for t in at.text_input if t.label.startswith("路径")]
+    for t, name in zip(boxes, "ABCD"):
+        t.set_value(name)
+    at.run()
+    second = doc(at)["options"][1]["id"]
+    click(at, f"del_{second}")
+    assert [o["name"] for o in doc(at)["options"]] == ["A", "C", "D"]
+    assert [t.value for t in at.text_input if t.label.startswith("路径")] == ["A", "C", "D"]
+
+
+def test_starting_over_clears_everything():
+    at = start()
+    click(at, "ex_phd")
+    click(at, "restart")
+    assert doc(at)["decision"] == "" and at.session_state["step"] == 1
+    assert at.text_area[0].value == ""
+
+
+def test_unfinished_result_lists_what_is_missing():
+    at = start()
+    at.session_state["step"] = 6
+    at.run()
+    assert not at.exception
+    click(at, "gap_0")
+    assert at.session_state["step"] == 1
+
+
+def test_draft_fills_only_empty_signals():
+    at = start()
+    click(at, "ex_phd")
+    d = doc(at)
+    o = d["options"][2]
+    o["commit"] = "我自己写的"
+    at.session_state["step"] = 5
+    at.run()
+    click(at, f"draft_{o['id']}")
+    assert o["commit"] == "我自己写的" and o["stop"]
+    assert o["stop"] in [t.value for t in at.text_area]
+
+
+def test_review_is_recorded():
+    at = start()
+    click(at, "ex_phd")
+    at.session_state["view"] = "review"
+    at.run()
+    g = at.session_state["gen"]
+    at.session_state[f"rv_dec{g}"] = "commit"
+    at.run()
+    click(at, "rv_save")
+    assert doc(at)["reviews"][0]["decision"] == "commit"
