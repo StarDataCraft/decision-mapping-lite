@@ -704,7 +704,8 @@ def _fold(line: str) -> str:
     return "\r\n".join([*out, cur])
 
 
-def to_ics(steps: list[tuple[date, str]], decision: str) -> str:
+def to_ics(steps: list[tuple[date, str]], decision: str, link: str = "") -> str:
+    about = f"{decision}\n{link}" if link else decision
     rows = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Decision Mapping Lite//EN", "CALSCALE:GREGORIAN"]
     for n, (d, t) in enumerate(steps):
         rows += [
@@ -714,7 +715,7 @@ def to_ics(steps: list[tuple[date, str]], decision: str) -> str:
             f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
             f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}",
             f"SUMMARY:{_ics_text(t)}",
-            f"DESCRIPTION:{_ics_text(decision)}",
+            f"DESCRIPTION:{_ics_text(about)}",
             "TRANSP:TRANSPARENT",
             "BEGIN:VALARM",
             "ACTION:DISPLAY",
