@@ -6,7 +6,8 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
-VERSION = 5
+VERSION = 6
+MAX_DAYS = 400
 MAX_OPTIONS = 6
 MAX_CRITERIA = 8
 
@@ -31,7 +32,8 @@ def new_option(name: str = "", **extra: Any) -> dict:
         "id": new_id(),
         "name": name,
         "status_quo": False,
-        "best": "",
+        "day": "",  # an ordinary day a year into this path
+        "best": "",  # asked for by earlier versions; still shown when present
         "worst": "",
         "controls": "",
         "reversibility": None,  # 1 very hard to undo .. 5 easy to undo
@@ -59,13 +61,17 @@ def new_future(name: str) -> dict:
 def blank(lang: str = "zh") -> dict:
     zh = lang == "zh"
     names = (
-        ["长期选择权", "收入与财务", "成长", "健康与精力", "家庭与关系"]
+        ["和在乎的人在一起", "钱够用", "有精力", "做喜欢的事", "以后还有得选"]
         if zh
-        else ["Long-term options", "Money", "Growth", "Health and energy", "Family and relationships"]
+        else ["Time with people I love", "Enough money", "Sleep and energy", "Doing what I enjoy", "Keeping options open"]
     )
     return {
         "version": VERSION,
         "decision": "",
+        "today": "",  # an ordinary day now
+        "people": "",  # who would live with the outcome
+        "good_time": "",  # a time when life felt right
+        "days": [],  # diary: {"date", "path" (option id or "" for an ordinary day), "feel" 1..5, "note"}
         "baseline_6m": "",
         "baseline_2y": "",
         "sleep": "ok",
@@ -86,7 +92,7 @@ def blank(lang: str = "zh") -> dict:
         "reviews": [],
         # Stress tests. All optional, and each one is ignored until it is complete.
         "keeps": {},  # {option id: option ids still open after trying it, or [NONE]}
-        "futures": [new_future(n) for n in (("顺风", "和现在差不多", "逆风") if zh else ("Tailwind", "Much like now", "Headwind"))],
+        "futures": [new_future(n) for n in (("一切顺利", "和预想差不多", "家里或工作出了意外") if zh else ("All goes well", "Much as expected", "Trouble at home or work"))],
         "outcomes": {},  # {future id: {option id: 1..5}}
         "weights_later": {},  # {criterion id: 1..5}, as the person ten years on would set them
         "changes_me": [],  # option ids that may change what the person cares about
@@ -180,7 +186,7 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         raise ValueError("not a decision file")
 
     doc = blank(lang)
-    for k in ("decision", "baseline_6m", "baseline_2y", "stabilizer", "limits", "identity", "premortem"):
+    for k in ("decision", "today", "people", "good_time", "baseline_6m", "baseline_2y", "stabilizer", "limits", "identity", "premortem"):
         doc[k] = _text(raw.get(k))
     doc["sleep"] = _choice(raw.get("sleep"), SLEEP, "ok")
     doc["emotion"] = _choice(raw.get("emotion"), EMOTION, "mixed")
@@ -194,7 +200,7 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
             continue
         item = new_option(_text(o.get("name"), 80), id=_ident(o.get("id"), seen))
         item["status_quo"] = o.get("status_quo") is True
-        for k in ("best", "worst", "controls", "commit", "stop"):
+        for k in ("day", "best", "worst", "controls", "commit", "stop"):
             item[k] = _text(o.get(k))
         for k in ("reversibility", "severity", "likelihood"):
             item[k] = _scale(o.get(k))
@@ -245,6 +251,11 @@ def normalize(raw: Any, lang: str = "zh") -> dict:
         doc["changes_me"] = [x for x in raw["changes_me"] if isinstance(x, str) and (x == NONE or x in ids)]
     doc["gut"] = raw.get("gut") if isinstance(raw.get("gut"), str) and raw.get("gut") in ids else None
 
+    if isinstance(raw.get("days"), list):
+        for d in raw["days"][-MAX_DAYS:]:
+            if isinstance(d, dict) and _scale(d.get("feel")) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get("date"))):
+                path = d.get("path") if isinstance(d.get("path"), str) and d.get("path") in ids else ""
+                doc["days"].append({"date": d["date"], "path": path, "feel": _scale(d["feel"]), "note": _text(d.get("note"), 500)})
     if isinstance(raw.get("reviews"), list):
         for r in raw["reviews"][-50:]:
             if isinstance(r, dict):

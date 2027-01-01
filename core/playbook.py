@@ -45,7 +45,7 @@ CARDS = [
     {
         "id": "map-territory",
         "when": {
-            "guessing": ("要走的路径，打分主要靠猜", "Your scores for the path to act on are mostly guesses"),
+            "guessing": ("要走的路径，你对那种日子多半靠想象", "You are mostly imagining what the path to act on is like"),
             "close": ("几条路径分不出高下", "The paths are too close to call"),
         },
         "title": ("地图不是领土", "The map is not the territory"),
@@ -56,11 +56,11 @@ CARDS = [
     },
     {
         "id": "two-interviews",
-        "when": {"guessing": ("要走的路径，打分主要靠猜", "Your scores for the path to act on are mostly guesses")},
+        "when": {"guessing": ("要走的路径，你对那种日子多半靠想象", "You are mostly imagining what the path to act on is like")},
         "title": ("两次信息访谈", "Two short interviews"),
         "text": (
-            "找 2 个已经走在这条路上的人，各聊 20 到 30 分钟。只问四件事：真实的门槛、常见的失败方式、最快的证明方法、他们后悔什么。聊完回来改分数。",
-            "Find two people already on this path and talk for 20 to 30 minutes each. Ask four things: the real bar, how people usually fail, the fastest way to prove yourself, and what they regret. Then come back and change your scores.",
+            "找 2 个已经走在这条路上的人，各聊 20 到 30 分钟。只问四件事：真实的门槛、常见的失败方式、最快的证明方法、他们后悔什么。聊完回来再比一次。",
+            "Find two people already on this path and talk for 20 to 30 minutes each. Ask four things: the real bar, how people usually fail, the fastest way to prove yourself, and what they regret. Then come back and compare again.",
         ),
     },
     {

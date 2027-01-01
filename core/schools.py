@@ -59,7 +59,7 @@ WHY = {
     "no_answer": ("等你回答", "Waiting for your answer"),
     "crossed": ("你选的那条碰到了底线", "The path you picked crosses a limit"),
     "todo_route": ("做完「先后顺序」才能投", "Votes once the sequence test is done"),
-    "todo_futures": ("做完「不同的未来」才能投", "Votes once the futures test is done"),
+    "todo_futures": ("做完「生活出意外时」才能投", "Votes once the “if life shifts” test is done"),
     "todo_selves": ("做完「十年后的你」才能投", "Votes once the ten-years test is done"),
 }
 
@@ -93,7 +93,7 @@ BIASES = {
     "sunk": (
         ("沉没成本", "Sunk cost"),
         (
-            "你说放不下「{name}」，主要是因为已经投入了很多。投入过的不会因为继续走就回来。假装今天才第一次听说它，再打一遍分。",
+            "你说放不下「{name}」，主要是因为已经投入了很多。投入过的不会因为继续走就回来。假装今天才第一次听说它，改天再问一遍。",
             "You said you hold on to “{name}” mostly for what has gone into it. Going on does not bring that back. Pretend you first heard of it today and score it again.",
         ),
     ),
@@ -107,7 +107,7 @@ BIASES = {
     "quo_lead": (
         ("现状偏差", "Status quo bias"),
         (
-            "「{name}」分数领先，可如果已经过上另一种生活，你并不会换回来。回去看看，是不是给熟悉的东西打高了。",
+            "「{name}」分数领先，可如果已经过上另一种生活，你并不会换回来。回去看看，是不是把熟悉的东西看得太好了。",
             "“{name}” leads on score, yet if you already lived the alternative you would not switch back. Check whether you scored the familiar too high.",
         ),
     ),
@@ -194,7 +194,7 @@ LIBRARY = [
         [
             (("决策分析，霍华德与莱法", "Decision analysis, Howard and Raiffa"), ("整个流程：路径、标准、不确定性分开写", "The whole flow: paths, criteria and doubt kept apart")),
             (("价值先行，基尼", "Value-focused thinking, Keeney"), ("先写标准，再打分", "Criteria come before scores")),
-            (("Cynefin，斯诺登", "Cynefin, Snowden"), ("流派会诊：判断这是哪一类问题", "Panel: what kind of problem this is")),
+            (("Cynefin，斯诺登", "Cynefin, Snowden"), ("换个角度：判断这是哪一类问题", "Other angles: what kind of problem this is")),
             (("中介评估，卡尼曼、洛瓦洛、西博尼", "Mediating assessments, Kahneman, Lovallo and Sibony"), ("一次只比一条标准；直觉先记下来，最后才对照", "One criterion at a time, with gut feeling noted first and compared last")),
         ],
     ),
@@ -203,7 +203,7 @@ LIBRARY = [
         [
             (("信息价值，霍华德", "Value of information, Howard"), ("结果页：还值得再想吗", "Result: is it worth thinking more")),
             (("资源理性，利德与格里菲思", "Resource rationality, Lieder and Griffiths"), ("同上：思考本身也有成本", "The same: thinking has a cost")),
-            (("深度不确定性与适应性路径", "Deep uncertainty and adaptive pathways"), ("压力测试：先后顺序、不同的未来", "Stress tests: sequence and futures")),
+            (("深度不确定性与适应性路径", "Deep uncertainty and adaptive pathways"), ("万一想错了：先后顺序、生活出意外时", "What if I am wrong: sequence, and if life shifts")),
             (("敏感度分析", "Sensitivity analysis"), ("结果页：改哪个权重会翻盘", "Result: which weight would flip it")),
         ],
     ),
@@ -214,8 +214,8 @@ LIBRARY = [
             (("反转测试，博斯特罗姆与奥德", "Reversal test, Bostrom and Ord"), ("偏差检查：现状偏差", "Bias check: status quo")),
             (("沉没成本，阿克斯", "Sunk cost, Arkes"), ("偏差检查", "Bias check")),
             (("外部视角，卡尼曼与洛瓦洛", "The outside view, Kahneman and Lovallo"), ("偏差检查：10 个人里几个觉得值", "Bias check: how many in ten were glad")),
-            (("事前验尸，克莱因", "Premortem, Klein"), ("门槛那一步，并写进计划", "Signals step, and carried into the plan")),
-            (("噪声，卡尼曼、西博尼、桑斯坦", "Noise, Kahneman, Sibony and Sunstein"), ("压力测试：再打一遍分", "Stress test: second score")),
+            (("事前验尸，克莱因", "Premortem, Klein"), ("「试一试」那步，并写进计划", "Trial step, and carried into the plan")),
+            (("噪声，卡尼曼、西博尼、桑斯坦", "Noise, Kahneman, Sibony and Sunstein"), ("万一想错了：改天再问一遍", "What if I am wrong: ask again")),
         ],
     ),
     (
@@ -223,9 +223,9 @@ LIBRARY = [
         [
             (("执行意图，戈尔维策", "Implementation intentions, Gollwitzer"), ("提前写好继续和停下的信号", "Signals to continue and stop, written in advance")),
             (("OODA 循环，博伊德", "The OODA loop, Boyd"), ("小步试，按日期回来看", "Small trials with dates to look again")),
-            (("超级预测，泰特洛克", "Superforecasting, Tetlock"), ("复盘：你的预测准不准", "Review: how good your forecasts are")),
-            (("决策质量与结果分开，杜克", "Decisions apart from outcomes, Duke"), ("复盘：把过程和结果分开看", "Review: process and outcome kept apart")),
-            (("道德议会，纽伯里与奥德", "The moral parliament, Newberry and Ord"), ("流派会诊本身：不确定该信谁时，让它们投票", "The panel itself: when unsure which theory to trust, let them vote")),
+            (("超级预测，泰特洛克", "Superforecasting, Tetlock"), ("回头看：你的预测准不准", "Looking back: how good your forecasts are")),
+            (("决策质量与结果分开，杜克", "Decisions apart from outcomes, Duke"), ("回头看：把过程和结果分开看", "Looking back: process and outcome kept apart")),
+            (("道德议会，纽伯里与奥德", "The moral parliament, Newberry and Ord"), ("换个角度：不确定该信谁时，让它们投票", "Other angles: when unsure which theory to trust, let them vote")),
         ],
     ),
 ]
