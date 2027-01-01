@@ -291,9 +291,10 @@ def sorter() -> bool:
     ss.setdefault(f"sort_paths{g}", paths)
     ss.setdefault(f"sort_matters{g}", got["matters"])
     st.pills(T("你也许有这几条路。不对的，点一下去掉", "You may have these paths. Tap to drop any that do not fit"), paths, selection_mode="multi", key=f"sort_paths{g}")
-    if got["matters"]:
+    small = doc["kind"] == "small"  # a small thing is not worth more questions
+    if got["matters"] and not small:
         st.pills(T("这件事里，你好像在意这些", "You seem to care about these here"), got["matters"], selection_mode="multi", key=f"sort_matters{g}")
-    if got["first"]:
+    if got["first"] and not small:
         st.subheader(T("今天就能做的一件小事", "One small thing for today"))
         st.markdown(md_escape(got["first"]))
         kept = got["first"] in doc["added"]
@@ -301,7 +302,7 @@ def sorter() -> bool:
             T("已放进计划", "In your plan") if kept else T("放进计划", "Add to my plan"), key="keep_first",
             on_click=_keep_step, args=(got["first"],), disabled=kept,
         )
-    if got["ask"]:
+    if got["ask"] and not small:
         st.subheader(T("先想这一个问题", "Think about this one question"))
         st.text_area(md_escape(got["ask"]), key=f"sort_answer{g}", height=100, max_chars=1000, placeholder=T("想到什么写什么，不答也可以", "Whatever comes to mind. You can also leave it"))
         if st.button(T("我补充了，再理一遍", "I have added to it, sort it again"), key="sort_again"):
@@ -312,7 +313,7 @@ def sorter() -> bool:
                 _sort(again=True)
             st.rerun()
     st.caption(T("这是 AI 听到的，可能听岔了。以你自己的感觉为准。", "This is what an AI heard, and it may have misheard. Go by your own sense of it."))
-    st.button(T("照这些往下走", "Go on with this"), type="primary", on_click=_take, key="sort_take")
+    st.button(T("两分钟定下来", "Settle it in two minutes") if small else T("照这些往下走", "Go on with this"), type="primary", on_click=_take, key="sort_take")
     return True
 
 
