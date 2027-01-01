@@ -290,10 +290,13 @@ def test_answering_sorts_again_with_the_answer(groq):
     click(at, "sort")
     click(at, "sort_again")
     assert len(calls) == 1  # nothing written yet
-    at.text_area(key=f"sort_answer{at.session_state['gen']}").set_value("谈过两次，他说我想多了").run()
+    at.text_area(key=f"sort_answer{at.session_state['gen']}_1").set_value("谈过两次，他说我想多了").run()
     click(at, "sort_again")
     assert "他说我想多了" in calls[1]["json"]["messages"][1]["content"]
     assert doc(at)["kind"] == "once" and doc(at)["asked"][0]["a"].startswith("谈过两次")
+    assert at.text_area(key=f"sort_answer{at.session_state['gen']}_2").value == ""  # the next question starts empty
+    click(at, "sort_take")
+    assert len(doc(at)["asked"]) == 1
 
 
 def test_what_was_already_written_is_kept(groq):
@@ -358,3 +361,15 @@ def test_nobody_is_told_to_test_someone():
     for x in ("今晚说一句「我想吃苹果」，看他怎么反应。", "说你想他陪你，看看他的反应。", "Say you are tired and see how he reacts."):
         assert reader.parse_sort(sorted_reply(first=x), HOME)[1]["first"] == ""
     assert reader.parse_sort(sorted_reply(first="今晚写下你想跟他说的一句话。"), HOME)[1]["first"]
+
+
+def test_a_failed_second_round_keeps_the_first(groq):
+    groq[1].extend([Fake(200, sorted_reply()), Fake(500), Fake(500)])
+    at = written_home()
+    click(at, "sort")
+    key = f"sort_answer{at.session_state['gen']}_1"
+    at.text_area(key=key).set_value("没说过").run()
+    click(at, "sort_again")
+    assert at.info and at.text_area(key=key).value == "没说过" and doc(at)["asked"] == []
+    click(at, "sort_take")
+    assert doc(at)["asked"][0]["a"] == "没说过"

@@ -177,24 +177,33 @@ def _excuse(state: str, down: str) -> None:
 # ---------- sorting out the first thing someone writes ----------
 
 
+def _answer_key() -> str:
+    """A new box for each question, so that an old answer never sits under a new one."""
+    return f"sort_answer{ss.gen}_{(ss.get('sorted') or {}).get('round', 0)}"
+
+
 def _sort_mark() -> str:
     return hashlib.sha256((ss.lang + ss.doc["decision"]).encode()).hexdigest()
 
 
 def _sort(again: bool = False) -> None:
     doc, old = ss.doc, ss.get("sorted") or {}
+    before = list(doc["asked"])
     if again and old.get("got"):
-        answer = (ss.get(f"sort_answer{ss.gen}") or "").strip()
+        answer = (ss.get(_answer_key()) or "").strip()
         if answer:
             doc["asked"] = [*doc["asked"], {"q": old["got"]["ask"], "a": answer[:1000]}][-3:]
     elif not again:
         doc["asked"] = []
-    if not _allowed():
-        ss.sorted = {"mark": _sort_mark(), "state": "spent"}
+    state, got = "spent", None
+    if _allowed():
+        state, got, _ = _ask(reader.sort_messages(doc, ss.lang), lambda raw, dropped: reader.parse_sort(raw, doc), _key())
+    if again and state not in ("ok", "care"):  # keep what was already sorted out, and the answer in its box
+        doc["asked"] = before
+        ss.sort_trouble = state
         return
-    state, got, _ = _ask(reader.sort_messages(doc, ss.lang), lambda raw, dropped: reader.parse_sort(raw, doc), _key())
-    ss.sorted = {"mark": _sort_mark(), "state": state, "got": got}
-    for k in ("sort_paths", "sort_matters", "sort_answer"):
+    ss.sorted = {"mark": _sort_mark(), "state": state, "got": got, "round": old.get("round", 0) + 1}
+    for k in ("sort_paths", "sort_matters"):
         ss.pop(f"{k}{ss.gen}", None)
     if state == "ok" and got["kind"]:
         doc["kind"] = got["kind"]
@@ -208,7 +217,7 @@ def _untouched(o: dict) -> bool:
 def _take() -> None:
     """Carry what was heard into the document, keeping anything the person has already written."""
     doc, got = ss.doc, ss.sorted["got"]
-    answer = (ss.get(f"sort_answer{ss.gen}") or "").strip()
+    answer = (ss.get(_answer_key()) or "").strip()
     if answer and got["ask"]:
         doc["asked"] = [*doc["asked"], {"q": got["ask"], "a": answer[:1000]}][-3:]
     names = ss.get(f"sort_paths{ss.gen}") or []
@@ -304,14 +313,17 @@ def sorter() -> bool:
         )
     if got["ask"] and not small:
         st.subheader(T("先想这一个问题", "Think about this one question"))
-        st.text_area(md_escape(got["ask"]), key=f"sort_answer{g}", height=100, max_chars=1000, placeholder=T("想到什么写什么，不答也可以", "Whatever comes to mind. You can also leave it"))
+        st.text_area(md_escape(got["ask"]), key=_answer_key(), height=100, max_chars=1000, placeholder=T("想到什么写什么，不答也可以", "Whatever comes to mind. You can also leave it"))
         if st.button(T("我补充了，再理一遍", "I have added to it, sort it again"), key="sort_again"):
-            if not (ss.get(f"sort_answer{g}") or "").strip():
+            if not (ss.get(_answer_key()) or "").strip():
                 st.info(T("先在上面写一句。", "Write a line above first."))
                 st.stop()
             with st.spinner(T("正在听你说的，几秒就好…", "Listening, a few seconds…")):
                 _sort(again=True)
             st.rerun()
+    trouble = ss.pop("sort_trouble", None)
+    if trouble:
+        _excuse(trouble, T("这次没理出来。你写的还在，再点一次就行。", "That did not work this time. What you wrote is still here, so just try again."))
     st.caption(T("这是 AI 听到的，可能听岔了。以你自己的感觉为准。", "This is what an AI heard, and it may have misheard. Go by your own sense of it."))
     st.button(T("两分钟定下来", "Settle it in two minutes") if small else T("照这些往下走", "Go on with this"), type="primary", on_click=_take, key="sort_take")
     return True
